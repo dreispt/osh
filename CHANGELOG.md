@@ -6,6 +6,14 @@ section collects the release notes for the next version as changes land on
 
 ## Unreleased
 
+### Fixed
+
+- `osh init --update-sources` repairs managed clones still using the
+  accidental legacy `~/.utils.cache/osh` source cache by migrating them to
+  the canonical `~/.cache/osh` cache, so they no longer keep resolving
+  stale branch tips. Source update output now shows each commit's
+  timestamp alongside its abbreviated SHA.
+
 ## 2.1.1 — 2026-11-21
 
 ### Fixed

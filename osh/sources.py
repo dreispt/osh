@@ -21,7 +21,13 @@ DEFAULT_ODOO_URL = "https://github.com/odoo/odoo.git"
 DEFAULT_ENTERPRISE_URL = "git@github.com:odoo/enterprise.git"
 DEFAULT_THEMES_URL = "https://github.com/odoo/design-themes.git"
 SOURCE_CACHE_DIR = Path.home() / ".cache" / "osh"
+LEGACY_SOURCE_CACHE_DIR = Path.home() / ".utils.cache" / "osh"
 SOURCE_NAMES = ("odoo", "enterprise", "design-themes")
+DEFAULT_SOURCE_URLS = {
+    "odoo": DEFAULT_ODOO_URL,
+    "enterprise": DEFAULT_ENTERPRISE_URL,
+    "design-themes": DEFAULT_THEMES_URL,
+}
 
 
 def ensure_osh_sources(
@@ -704,6 +710,7 @@ def _update_source_caches(*, dry_run=False):
         for ref in refs:
             branch = ref.split("/", 2)[-1]
             old = _git_rev(cache, ref)
+            old_label = _short_with_date(cache, old)
             returncode, _, stderr = run_subprocess(
                 [
                     "git",
@@ -729,12 +736,12 @@ def _update_source_caches(*, dry_run=False):
             new = _git_rev(cache, ref)
             if new == old:
                 echo.info(
-                    f"{name}: {branch} already up to date ({_short(old)}).",
+                    f"{name}: {branch} already up to date: {old_label}.",
                     err=True,
                 )
             else:
                 echo.info(
-                    f"{name}: {branch} {_short(old)} -> {_short(new)}",
+                    f"{name}: {branch} {old_label} -> {_short_with_date(cache, new)}",
                     err=True,
                 )
 
@@ -763,7 +770,7 @@ def _update_source_clone(link, name, version, pin, *, dry_run, force):
             err=True,
         )
         return
-    repo = _resolving_repo(resolved, name)
+    repo = _resolving_repo(resolved, name, branch, dry_run=dry_run)
     try:
         target = _resolve_target(
             repo, kind, value, branch, track_ref=repo != resolved, dry_run=dry_run
@@ -786,11 +793,18 @@ def _update_source_clone(link, name, version, pin, *, dry_run, force):
         and (mode != "branch" or current_branch == branch_name)
     )
     if already:
-        echo.info(f"{name}: already up to date ({_short(sha)}).", err=True)
+        echo.info(
+            f"{name}: already up to date: {_short_with_date(resolved, sha)}.",
+            err=True,
+        )
         return
     _checkout_target(resolved, sha, mode, branch_name, force=force)
     label = f" on '{branch_name}'" if mode == "branch" else " (pinned)"
-    echo.info(f"{name}: {_short(old_sha)} -> {_short(sha)}{label}", err=True)
+    echo.info(
+        f"{name}: {_short_with_date(resolved, old_sha)} -> "
+        f"{_short_with_date(resolved, sha)}{label}",
+        err=True,
+    )
 
 
 def _apply_source_pin(link, name, pin, version, *, dry_run=False):
@@ -811,21 +825,55 @@ def _apply_source_pin(link, name, pin, version, *, dry_run=False):
     _update_source_clone(link, name, version, pin, dry_run=dry_run, force=False)
 
 
-def _resolving_repo(resolved, name):
+def _resolving_repo(resolved, name, branch, *, dry_run=False):
     """Return the repo to resolve pin targets in for the clone *resolved*.
 
     Clones whose origin is the central cache resolve against the cache —
-    it talks to the real upstream; everything else resolves in place.
+    it talks to the real upstream. Origins left behind by the short-lived
+    ``~/.utils.cache/osh`` path are migrated to the central cache first;
+    everything else resolves in place.
     """
     cache = SOURCE_CACHE_DIR / f"{name}.git"
-    if not cache.is_dir():
-        return resolved
     returncode, url, _ = run_subprocess(
         ["git", "-C", str(resolved), "remote", "get-url", "origin"]
     )
-    if returncode == 0 and url.strip() == f"file://{cache}":
+    if returncode != 0:
+        return resolved
+    url = url.strip()
+    if url == f"file://{cache}":
         return cache
-    return resolved
+    legacy = LEGACY_SOURCE_CACHE_DIR / f"{name}.git"
+    if url != f"file://{legacy}":
+        return resolved
+    if dry_run:
+        echo.info(
+            f"{name}: would migrate origin from legacy cache {legacy} to {cache}.",
+            err=True,
+        )
+        return cache
+    upstream = _git_remote_url(legacy) or DEFAULT_SOURCE_URLS[name]
+    cache = _ensure_repo_cache(name, branch, upstream)
+    returncode, _, stderr = run_subprocess(
+        ["git", "-C", str(resolved), "remote", "set-url", "origin", f"file://{cache}"]
+    )
+    if returncode != 0:
+        raise click.ClickException(
+            f"Could not migrate {resolved} away from the legacy source cache: "
+            f"{stderr.strip()}"
+        )
+    echo.info(
+        f"{name}: origin migrated from legacy cache {legacy} to {cache}.",
+        err=True,
+    )
+    return cache
+
+
+def _git_remote_url(repo, remote="origin"):
+    """Return the URL configured for *remote* in *repo*, or None."""
+    returncode, out, _ = run_subprocess(
+        ["git", "-C", str(repo), "remote", "get-url", remote]
+    )
+    return out.strip() if returncode == 0 else None
 
 
 def _resolve_target(repo, kind, value, branch, *, track_ref, dry_run=False):
@@ -1036,3 +1084,15 @@ def _git_dirty(repo):
 def _short(sha):
     """Abbreviate *sha* for reporting; tolerates None."""
     return (sha or "?")[:10]
+
+
+def _short_with_date(repo, sha):
+    """Abbreviate *sha* and append its committer timestamp when available."""
+    label = _short(sha)
+    if not sha:
+        return label
+    returncode, out, _ = run_subprocess(
+        ["git", "-C", str(repo), "show", "-s", "--format=%cI", sha]
+    )
+    timestamp = out.strip()
+    return f"{label} ({timestamp})" if returncode == 0 and timestamp else label
