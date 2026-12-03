@@ -92,7 +92,10 @@ jobs:
       - name: Install contrib plugins
         # --no-deps: the bundle declares `osh`, which must resolve to this
         # checkout — never to the unrelated `osh` distribution on PyPI.
-        run: pip install pytest && pip install --no-deps -e ./osh-contrib
+        run: |
+          pip install pytest
+          pip install --no-deps -e ./osh-contrib
+          pip install "pgdump-convert @ git+https://github.com/OdooEssentials/pgdump-convert.git"
 
       - name: Run contrib plugin tests
         run: cd osh-contrib && ./run_tests.sh -q
