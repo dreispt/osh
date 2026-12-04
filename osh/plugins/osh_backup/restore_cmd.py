@@ -5,7 +5,7 @@ import traceback
 import click
 
 from ... import echo
-from ...cli_utils import emit_json
+from ...cli_utils import confirm_or_force, emit_json
 from ...commands.helpers import check_run_diagnostics
 from ...commands.odoo_cmd import odoo
 from ...common import find_project_root
@@ -105,7 +105,7 @@ class DbRestore(CommandHandler):
     @click.option(
         "--force",
         is_flag=True,
-        help="Overwrite the target database if it already exists.",
+        help="Overwrite an existing target database without asking.",
     )
     @click.option(
         "--no-neutralize",
@@ -192,14 +192,17 @@ class DbRestore(CommandHandler):
         return db_name
 
     def prepare_target(self):
-        """Drop an existing target database when ``--force`` allows it."""
+        """Drop an existing target after confirmation or with ``--force``."""
         if not db_exists(self.base, self.db_name, ctx=self.ctx, dry_run=self.dry_run):
             return
-        if not self.force:
-            raise click.ClickException(
+        confirm_or_force(
+            f"Replace existing database '{self.db_name}' with the backup?",
+            force=self.force,
+            non_interactive_error=(
                 f"Database '{self.db_name}' already exists. "
                 "Use --force to overwrite."
-            )
+            ),
+        )
         if self.dry_run:
             echo.info(f"Would drop database '{self.db_name}'", err=True)
         else:

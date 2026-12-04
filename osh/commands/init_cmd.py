@@ -27,6 +27,7 @@ from .. import echo
 from ..cli_utils import (
     DefaultCommandGroup,
     ExtensibleCommand,
+    confirm_or_force,
     handler_command_group,
     merge_options,
     param_values,
@@ -223,7 +224,7 @@ class Init(CommandHandler):
         "force",
         is_flag=True,
         help="With --update-sources, discard uncommitted changes in "
-        "managed source clones.",
+        "managed source clones without asking.",
     )
     def run(self):
         version, directory = _split_version_arg(self.version, self.directory)
@@ -246,6 +247,7 @@ class Init(CommandHandler):
                 pins=self.pins,
                 dry_run=self.dry_run,
                 force=self.force,
+                confirm_discard=(None if self.dry_run else _confirm_source_discard),
             )
             did_update = True
         elif self.update_sources:
@@ -490,6 +492,19 @@ def _status_report(ctx, target):
     available = ", ".join(sorted(runtime_meta()))
     echo.info(f"Runtimes: {available}")
     echo.info("Run 'osh init <runtime>' to set up or switch runtimes.")
+
+
+def _confirm_source_discard(name, checkout):
+    """Ask whether a dirty managed source checkout may be reset."""
+    return confirm_or_force(
+        f"Discard uncommitted changes in {checkout} and update {name}?",
+        force=False,
+        non_interactive_error=(
+            f"{name}: uncommitted changes in {checkout}. "
+            "Use --force to discard them."
+        ),
+        abort=False,
+    )
 
 
 def _split_version_arg(version, directory):

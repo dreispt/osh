@@ -3,7 +3,7 @@
 import click
 
 from ... import echo
-from ...cli_utils import deprecated_option, require_input
+from ...cli_utils import confirm_or_force, deprecated_option
 from ...common import find_project_root
 from ...db import (
     db_exists,
@@ -84,13 +84,17 @@ class DbDrop(CommandHandler):
         if not exists and not has_filestore:
             echo.info(f"Database '{name}' does not exist — nothing to drop.")
             return
-        if not self.force:
-            if exists:
-                prompt = f"Drop database '{name}' and its filestore?"
-            else:
-                prompt = f"Remove filestore for '{name}'?"
-            require_input(f"confirmation '{prompt}'")
-            click.confirm(prompt, default=False, abort=True)
+        if exists:
+            prompt = f"Drop database '{name}' and its filestore?"
+        else:
+            prompt = f"Remove filestore for '{name}'?"
+        confirm_or_force(
+            prompt,
+            force=self.force,
+            non_interactive_error=(
+                f"{prompt[:-1]}. Use --force to proceed without confirmation."
+            ),
+        )
         if exists:
             drop_db(base, name, ctx=ctx)
             if db_exists(base, name, ctx=ctx):

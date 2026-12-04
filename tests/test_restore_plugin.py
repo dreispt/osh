@@ -134,6 +134,49 @@ def test_restore_db_exists_no_force(in_project, monkeypatch, pg_db):
     assert "--force" in result.output
 
 
+def test_restore_db_exists_confirms_on_tty(
+    patched_restore, in_project, pg_db, monkeypatch
+):
+    """An existing target is overwritten only after an explicit yes."""
+    db_name = patched_restore["db_name"]
+    pg_db.create(db_name)
+    dump = in_project / "dump.dump"
+    dump.write_bytes(b"x")
+    monkeypatch.setattr("osh.cli_utils.stdin_is_tty", lambda: True)
+
+    declined = CliRunner().invoke(restore, [str(dump)], input="n\n")
+
+    assert declined.exit_code != 0
+    assert "Replace existing database" in declined.output
+    assert patched_restore["dropped"] == []
+    assert patched_restore["created"] == []
+    assert pg_db.exists(db_name)
+
+    accepted = CliRunner().invoke(restore, [str(dump)], input="y\n")
+
+    assert accepted.exit_code == 0, accepted.output
+    assert patched_restore["dropped"] == [db_name]
+    assert patched_restore["created"] == [db_name]
+
+
+def test_restore_db_exists_no_input_requires_force(
+    patched_restore, in_project, pg_db, monkeypatch
+):
+    """With input disabled, overwriting an existing target names --force."""
+    db_name = patched_restore["db_name"]
+    pg_db.create(db_name)
+    dump = in_project / "dump.dump"
+    dump.write_bytes(b"x")
+    monkeypatch.setenv("OSH_NO_INPUT", "1")
+
+    result = CliRunner().invoke(restore, [str(dump)])
+
+    assert result.exit_code == 3
+    assert "interactive input" in result.output
+    assert "--force" in result.output
+    assert patched_restore["dropped"] == []
+
+
 def test_restore_unknown_script_fails_before_touching_target(
     patched_restore, in_project
 ):
@@ -400,7 +443,7 @@ def test_restore_dump_streams_file_via_stdin(monkeypatch, in_project, tmp_path):
     )
     restore_dump(in_project, dump, "testdb", dry_run=False)
 
-    (argv, payload) = calls[0]
+    argv, payload = calls[0]
     assert argv == ["pg_restore", "--verbose", "--no-owner", "--dbname", "testdb"]
     assert payload == b"PGDMP-dump-contents"
 
@@ -423,7 +466,7 @@ def test_restore_sql_gz_pipes_gunzip_via_stdin(monkeypatch, in_project, tmp_path
     )
     restore_dump(in_project, dump, "testdb", dry_run=False)
 
-    (argv, payload) = calls[0]
+    argv, payload = calls[0]
     assert argv == ["sh", "-c", "gunzip -c | psql -d testdb"]
     assert payload == b"\x1f\x8b" + b"\x00" * 20
 
@@ -465,11 +508,11 @@ def test_restore_zip_streams_sql_and_installs_filestore(
 
     restore_dump(in_project, backup, "testdb", dry_run=False)
 
-    (argv, payload) = calls[0]
+    argv, payload = calls[0]
     assert argv == ["psql", "-d", "testdb"]
     assert payload == b"SELECT 1;"
 
-    (content, db_name) = installed[0]
+    content, db_name = installed[0]
     assert db_name == "testdb"
     assert content == "file-bytes"
 

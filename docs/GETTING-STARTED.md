@@ -114,7 +114,9 @@ osh db restore                     # apply the latest to this branch's db
 `osh db backup` fetches from anywhere — odoo.sh, a live server, an Odoo
 database manager URL, a file — into the cache; `osh db restore` only
 ever applies cached backups, detects the format, and shows a progress
-bar. Give a frequent source a short name and skip the URL:
+bar. Restoring into an existing database asks for confirmation first;
+`--force` is the explicit non-interactive overwrite. Give a frequent
+source a short name and skip the URL:
 
 ```bash
 osh db remote add prod https://myserver.odoo.com/web/database/manager
