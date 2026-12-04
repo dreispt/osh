@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -1138,14 +1139,25 @@ class TestUpdateSources:
 
         assert _rev_parse(link) == pushed
 
-    def test_global_mode_refreshes_cached_refs(self, tmp_path, patch_cache):
+    def test_global_mode_refreshes_cached_refs(self, tmp_path, patch_cache, capsys):
         bare = make_bare_repo(tmp_path, "odoo")
         _ensure_repo_cache("odoo", "master", f"file://{bare}")
-        pushed = self._push_commit(tmp_path, bare)
+        old = _rev_parse(patch_cache / "odoo.git", "master")
+        pushed = self._push_commit(
+            tmp_path,
+            bare,
+            date="2026-10-05T10:00:00+00:00",
+        )
 
         update_osh_sources(None)
 
         assert _rev_parse(patch_cache / "odoo.git", "master") == pushed
+        assert re.search(
+            rf"odoo: master {re.escape(old[:10])} "
+            rf"\(\d{{4}}-\d{{2}}-\d{{2}}T[^)]*\) -> "
+            rf"{re.escape(pushed[:10])} \(2026-10-05T10:00:00Z\)",
+            capsys.readouterr().err,
+        )
 
     def test_dry_run_changes_nothing(self, tmp_path, tmp_project, patch_cache):
         bare = make_bare_repo(tmp_path, "odoo")

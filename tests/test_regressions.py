@@ -1,12 +1,15 @@
 """Regression tests — each case names the bug it protects against."""
 
+import re
 import subprocess
 import sys
 
 from click.testing import CliRunner
 
 from osh.cli import main
-from osh.db import get_project_config
+from osh.db import get_project_config, set_project_config
+
+from .helpers import git, make_bare_repo
 
 
 def test_bare_init_binds_runtime_init_options(tmp_path, monkeypatch, user_config):
@@ -186,3 +189,88 @@ def test_backup_get_odoosh_rejects_unsafe_backup_name(tmp_path, monkeypatch):
 
     assert result.exit_code != 0
     assert "Unsafe backup file name" in result.output
+
+
+def test_update_sources_repairs_legacy_cache_origin(
+    tmp_path, tmp_project, patch_cache, monkeypatch
+):
+    """Clones made through the accidental ``~/.utils.cache/osh`` cache update.
+
+    Osh briefly created central source caches under ``~/.utils.cache/osh``.
+    After the cache path was fixed, existing managed clones still had that
+    legacy cache as their origin. ``osh init --update-sources`` refreshed only
+    the new ``~/.cache/osh`` cache, then resolved branch tips through the
+    stale legacy cache, so upstream commits never reached those clones.
+    """
+    upstream = make_bare_repo(tmp_path, "odoo")
+    work = tmp_path / "odoo"
+    legacy_cache = tmp_path / "legacy-home" / ".utils.cache" / "osh"
+    legacy_cache.mkdir(parents=True)
+    monkeypatch.setattr(
+        "osh.sources.LEGACY_SOURCE_CACHE_DIR", legacy_cache, raising=False
+    )
+    legacy_repo = legacy_cache / "odoo.git"
+    git(
+        tmp_path,
+        "clone",
+        "--bare",
+        "--depth",
+        "1",
+        "--branch",
+        "master",
+        f"file://{upstream}",
+        str(legacy_repo),
+    )
+    link = tmp_project / ".osh" / "odoo"
+    git(
+        tmp_path,
+        "clone",
+        "--depth",
+        "1",
+        "--branch",
+        "master",
+        f"file://{legacy_repo}",
+        str(link),
+    )
+    set_project_config(tmp_project, "init", "version", "master")
+    old = _git_out(link, "rev-parse", "HEAD")
+
+    (work / "upstream-commit").write_text("x")
+    git(work, "add", "-A")
+    git(
+        work,
+        "commit",
+        "-m",
+        "upstream-commit",
+        env={
+            "GIT_AUTHOR_DATE": "2026-10-05T10:00:00+00:00",
+            "GIT_COMMITTER_DATE": "2026-10-05T10:00:00+00:00",
+        },
+    )
+    git(work, "push", str(upstream), "HEAD:master")
+    pushed = _git_out(work, "rev-parse", "HEAD")
+    monkeypatch.chdir(tmp_project)
+
+    result = CliRunner().invoke(main, ["init", "--update-sources"])
+
+    assert result.exit_code == 0, result.output
+    assert re.search(
+        rf"odoo: {re.escape(old[:10])} \(\d{{4}}-\d{{2}}-\d{{2}}T[^)]*\) -> "
+        rf"{re.escape(pushed[:10])} \(2026-10-05T10:00:00Z\)",
+        result.output,
+    )
+    assert _git_out(link, "rev-parse", "HEAD") == pushed
+    canonical = patch_cache / "odoo.git"
+    assert _git_out(canonical, "rev-parse", "master") == pushed
+    assert _git_out(link, "remote", "get-url", "origin") == f"file://{canonical}"
+
+
+def _git_out(repo, *args):
+    """Return stdout from a git command in *repo*."""
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()

@@ -170,7 +170,12 @@ osh init --update-sources --dry-run              # show what would happen
 Linked sources (`.osh/odoo` symlinked to your own checkout) are reported
 and skipped — pull those yourself. Managed clones with uncommitted
 changes are skipped unless `--force`. Outside a project, the command
-refreshes every branch cached under `~/.cache/osh/`.
+refreshes every branch cached under `~/.cache/osh/`. Managed clones
+created while the cache briefly lived under `~/.utils.cache/osh/` are
+migrated back to the canonical cache automatically.
+
+Revision updates are reported as abbreviated SHAs with their committer
+timestamps, making it easier to see how far each source moved.
 
 Pins put a source at a specific revision instead of the branch tip —
 the same way Odoo.sh deploys all three repositories at a fixed date:
