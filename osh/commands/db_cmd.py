@@ -1,12 +1,11 @@
 """`osh db` command for managing databases and branch-to-database mappings."""
 
-import sys
 from pathlib import Path
 
 import click
 
 from .. import echo
-from ..cli_utils import InputRequired, emit_json, handler_group, no_input
+from ..cli_utils import confirm_or_force, emit_json, handler_group
 from ..common import env_root, find_git_root, find_project_root, git_current_branch
 from ..db import (
     _list_db_names,
@@ -287,19 +286,14 @@ class Db(CommandHandler):
         with instructions, and ``--no-input`` exits 3 naming the flag —
         an existing target is never dropped silently.
         """
-        if self.force or not db_exists(self.base, to_name, ctx=self.ctx):
+        if not db_exists(self.base, to_name, ctx=self.ctx):
             return
-        if no_input():
-            raise InputRequired(
-                f"Database '{to_name}' already exists; "
-                "re-run with --force to replace it."
-            )
-        if not _stdin_is_tty():
-            raise click.ClickException(
+        confirm_or_force(
+            f"Replace existing database '{to_name}'?",
+            force=self.force,
+            non_interactive_error=(
                 f"Database '{to_name}' already exists. Use --force to replace it."
-            )
-        click.confirm(
-            f"Replace existing database '{to_name}'?", default=False, abort=True
+            ),
         )
 
     def _copy_targets(self):
@@ -441,8 +435,3 @@ def _set_branch_db(base, db_name, branch):
     value = sanitize_db_name(db_name)
     set_project_config(base, "db", branch, value)
     return branch, value
-
-
-def _stdin_is_tty():
-    """Return True when stdin is an interactive terminal."""
-    return sys.stdin.isatty()

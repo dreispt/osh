@@ -56,7 +56,7 @@ Per command, outside a project:
   is the sanitized dump file stem. Project cache lookups and `cache:`/
   remote names are unavailable (plain paths only). Neutralization uses
   the SQL path automatically (no local Odoo to run `odoo neutralize`).
-  `--force` still gates replacing an existing target.
+  Replacing an existing target asks for confirmation; `--force` skips it.
 - **`db set`/`unset`/`backups`/`remote`**: unchanged — still require a
   project.
 

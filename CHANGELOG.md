@@ -6,6 +6,14 @@ section collects the release notes for the next version as changes land on
 
 ## Unreleased
 
+### Changed
+
+- `osh db restore` now asks before overwriting an existing database
+  instead of requiring `--force` outright, and `osh init --update-sources`
+  asks before discarding uncommitted changes in a managed source clone.
+  The interactive confirmation behavior is shared across the `--force`
+  database operations; non-interactive runs still need `--force`.
+
 ### Fixed
 
 - `osh init --update-sources` repairs managed clones still using the

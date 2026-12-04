@@ -1245,6 +1245,65 @@ class TestUpdateSourcesCli:
         assert pushed != old
         assert _show_branch(link) == ""
 
+    def test_dirty_clone_confirms_before_discarding(
+        self, tmp_path, tmp_project, patch_cache, monkeypatch
+    ):
+        """A dirty managed clone is reset only after an explicit yes."""
+        bare = make_bare_repo(tmp_path, "odoo")
+        link = _install_source_plan(
+            "odoo", "master", "cache", f"file://{bare}", tmp_project / ".osh"
+        )
+        set_project_config(tmp_project, "init", "version", "master")
+        old = _rev_parse(link)
+        readme = tmp_path / "odoo" / "README"
+        readme.write_text(readme.read_text() + "upstream\n")
+        git(tmp_path / "odoo", "add", "-A")
+        git(tmp_path / "odoo", "commit", "-m", "new")
+        git(tmp_path / "odoo", "push", str(bare), "HEAD:master")
+        pushed = _rev_parse(tmp_path / "odoo")
+        upstream_readme = readme.read_text()
+        (link / "README").write_text("dirty")
+        monkeypatch.chdir(tmp_project)
+        monkeypatch.setattr("osh.cli_utils.stdin_is_tty", lambda: True)
+
+        declined = CliRunner().invoke(main, ["init", "--update-sources"], input="n\n")
+
+        assert declined.exit_code == 0, declined.output
+        assert "Discard uncommitted changes" in declined.output
+        assert _rev_parse(link) == old
+        assert (link / "README").read_text() == "dirty"
+
+        accepted = CliRunner().invoke(
+            main,
+            ["init", "--update-sources", "--ref", f"odoo={pushed}"],
+            input="y\n",
+        )
+
+        assert accepted.exit_code == 0, accepted.output
+        assert _rev_parse(link) == pushed
+        assert _show_branch(link) == ""
+        assert (link / "README").read_text() == upstream_readme
+
+    def test_dirty_clone_no_input_requires_force(
+        self, tmp_path, tmp_project, patch_cache, monkeypatch
+    ):
+        """With input disabled, discarding dirty source changes names --force."""
+        bare = make_bare_repo(tmp_path, "odoo")
+        link = _install_source_plan(
+            "odoo", "master", "cache", f"file://{bare}", tmp_project / ".osh"
+        )
+        set_project_config(tmp_project, "init", "version", "master")
+        (link / "README").write_text("dirty")
+        monkeypatch.chdir(tmp_project)
+        monkeypatch.setenv("OSH_NO_INPUT", "1")
+
+        result = CliRunner().invoke(main, ["init", "--update-sources"])
+
+        assert result.exit_code == 3
+        assert "interactive input" in result.output
+        assert "--force" in result.output
+        assert (link / "README").read_text() == "dirty"
+
     def test_worktree_updates_env_root_clones(self, tmp_path, patch_cache, monkeypatch):
         """``osh init --update-sources`` in a linked worktree does not fall
         into the init flow — it updates the borrowed environment."""

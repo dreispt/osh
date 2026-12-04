@@ -3,6 +3,7 @@
 import inspect
 import json
 import os
+import sys
 
 import click
 
@@ -57,6 +58,33 @@ def require_input(what):
             f"{what} requires interactive input, but input is disabled "
             "(--no-input / OSH_NO_INPUT)."
         )
+
+
+def confirm_or_force(prompt, *, force, non_interactive_error, abort=True):
+    """Confirm a destructive action gated by ``--force``.
+
+    ``force=True`` is the explicit non-interactive approval. Otherwise a
+    terminal asks *prompt*; a pipe fails with *non_interactive_error* so the
+    caller knows to use ``--force``, and disabled input exits with code 3.
+    With ``abort=False`` a negative answer returns False instead of aborting,
+    letting callers skip one destructive step and continue.
+    """
+    if force:
+        return True
+    if no_input():
+        raise InputRequired(
+            f"Confirmation '{prompt}' requires interactive input, but input "
+            "is disabled (--no-input / OSH_NO_INPUT). Re-run with --force "
+            "to proceed without confirmation."
+        )
+    if not stdin_is_tty():
+        raise click.ClickException(non_interactive_error)
+    return click.confirm(prompt, default=False, abort=abort)
+
+
+def stdin_is_tty():
+    """Return True when stdin is an interactive terminal."""
+    return sys.stdin.isatty()
 
 
 def emit_json(payload):

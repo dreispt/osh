@@ -615,15 +615,22 @@ def parse_source_pins(refs, dates, source_names=SOURCE_NAMES):
 
 
 def update_osh_sources(
-    base=None, *, version=None, pins=None, dry_run=False, force=False
+    base=None,
+    *,
+    version=None,
+    pins=None,
+    dry_run=False,
+    force=False,
+    confirm_discard=None,
 ):
     """Refresh managed Odoo sources: central cache refs and project clones.
 
     In a project (*base* given) each managed ``.osh/<name>`` clone is
     fetched and switched to its upstream tip — or to the pin's target
     when *pins* has one. Linked sources and dirty checkouts (without
-    *force*) are reported and skipped. Without *base*, every branch ref
-    cached under ``SOURCE_CACHE_DIR`` is refreshed.
+    *force*) are reported and skipped; *confirm_discard* may approve a
+    dirty checkout interactively. Without *base*, every branch ref cached
+    under ``SOURCE_CACHE_DIR`` is refreshed.
     """
     if base is None:
         _update_source_caches(dry_run=dry_run)
@@ -651,7 +658,15 @@ def update_osh_sources(
         if not _is_git_repo(link):
             echo.warning(f"{name}: {link} is not a git checkout — skipped.", err=True)
             continue
-        _update_source_clone(link, name, version, pin, dry_run=dry_run, force=force)
+        _update_source_clone(
+            link,
+            name,
+            version,
+            pin,
+            dry_run=dry_run,
+            force=force,
+            confirm_discard=confirm_discard,
+        )
     if not found:
         echo.info(f"No managed source clones under {osh_dir}.", err=True)
 
@@ -746,7 +761,9 @@ def _update_source_caches(*, dry_run=False):
                 )
 
 
-def _update_source_clone(link, name, version, pin, *, dry_run, force):
+def _update_source_clone(
+    link, name, version, pin, *, dry_run, force, confirm_discard=None
+):
     """Fetch and reset the managed source clone at *link*.
 
     *pin* is a ``(kind, value)`` pair or None — without one the clone is
@@ -764,12 +781,15 @@ def _update_source_clone(link, name, version, pin, *, dry_run, force):
         )
         return
     if _git_dirty(resolved) and not force:
-        echo.warning(
-            f"{name}: uncommitted changes in {resolved} — skipped "
-            "(use --force to discard them).",
-            err=True,
-        )
-        return
+        confirmed = confirm_discard and confirm_discard(name, resolved)
+        if not confirmed:
+            echo.warning(
+                f"{name}: uncommitted changes in {resolved} — skipped "
+                "(use --force to discard them).",
+                err=True,
+            )
+            return
+        force = True
     repo = _resolving_repo(resolved, name, branch, dry_run=dry_run)
     try:
         target = _resolve_target(

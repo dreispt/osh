@@ -272,7 +272,7 @@ def test_copy_onto_existing_target_confirms_on_tty(tmp_project, pg_db, monkeypat
     src = pg_db.create()
     dst = pg_db.create()
     monkeypatch.chdir(tmp_project)
-    monkeypatch.setattr("osh.commands.db_cmd._stdin_is_tty", lambda: True)
+    monkeypatch.setattr("osh.cli_utils.stdin_is_tty", lambda: True)
 
     declined = CliRunner().invoke(db, ["copy", src, dst], input="n\n")
     assert declined.exit_code != 0
@@ -539,8 +539,31 @@ def test_drop_command_drops_db_filestore_and_last_db(
     assert get_last_db(tmp_project) is None
 
 
-def test_drop_command_aborts_without_confirmation(tmp_project, pg_db, monkeypatch):
-    """`osh db drop` leaves everything alone when the prompt is refused."""
+def test_drop_command_asks_before_destroying(tmp_project, pg_db, monkeypatch):
+    """`osh db drop` destroys the database only after an explicit yes."""
+    from osh.cli_utils import handler_command
+    from osh.plugins.osh_db_drop.drop_cmd import DbDrop
+
+    drop = handler_command("drop", DbDrop)
+
+    name = pg_db.create()
+    monkeypatch.chdir(tmp_project)
+    monkeypatch.setattr("osh.cli_utils.stdin_is_tty", lambda: True)
+
+    declined = CliRunner().invoke(drop, [name], input="n\n")
+
+    assert declined.exit_code != 0
+    assert "Drop database" in declined.output
+    assert pg_db.exists(name)
+
+    accepted = CliRunner().invoke(drop, [name], input="y\n")
+
+    assert accepted.exit_code == 0, accepted.output
+    assert not pg_db.exists(name)
+
+
+def test_drop_command_pipe_requires_force(tmp_project, pg_db, monkeypatch):
+    """A non-interactive drop cannot answer the prompt and names --force."""
     from osh.cli_utils import handler_command
     from osh.plugins.osh_db_drop.drop_cmd import DbDrop
 
@@ -549,9 +572,10 @@ def test_drop_command_aborts_without_confirmation(tmp_project, pg_db, monkeypatc
     name = pg_db.create()
     monkeypatch.chdir(tmp_project)
 
-    result = CliRunner().invoke(drop, [name], input="n\n")
+    result = CliRunner().invoke(drop, [name])
 
     assert result.exit_code != 0
+    assert "--force" in result.output
     assert pg_db.exists(name)
 
 

@@ -16,7 +16,8 @@ Code 3 is only produced on the no-input path: when `--no-input` or
 `OSH_NO_INPUT` is set, a command that would prompt exits with 3 instead
 of blocking — **no default is substituted**. The error message names
 what input was needed, so the caller can re-issue the command with the
-relevant flags (e.g. `--yes`, an explicit database name, `--filestore`).
+relevant flags (e.g. `--yes`, `--force`, an explicit database name,
+`--filestore`).
 
 ```sh
 osh --no-input db copy prod-dump --to-current   # may exit 3 if the
