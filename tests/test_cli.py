@@ -1,5 +1,6 @@
 """Tests for the ``osh`` root group: --version and global flags."""
 
+import json
 import re
 from pathlib import Path
 
@@ -38,6 +39,61 @@ def test_bare_group_shows_short_discovery(
     if args:
         assert "drop" in detailed.output
         assert "osh db drop" not in summary.output
+
+
+def test_env_is_a_read_only_lifecycle_overview(tmp_path, monkeypatch):
+    """An uninitialized checkout can discover lifecycle commands safely."""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    overview = runner.invoke(main, ["env", "--no-input"])
+    assert overview.exit_code == 0, overview.output
+    assert "osh env init venv 20.0" in overview.output
+    assert "osh env info" in overview.output
+    assert "osh env --help" in overview.output
+    assert "Options:" not in overview.output
+    assert overview.output.index("osh env stop --list") < overview.output.rindex(
+        "osh env stop"
+    )
+    assert not list(tmp_path.iterdir())
+    details = runner.invoke(main, ["env", "-h"])
+    assert details.exit_code == 0, details.output
+    assert "Options:" in details.output and "Commands:" in details.output
+    for name in ("init", "info", "stop"):
+        assert re.search(rf"^  {name}\s", details.output, re.MULTILINE)
+    root = runner.invoke(main, [])
+    assert root.exit_code == 0, root.output
+    assert "osh env" in root.output
+
+
+def test_env_lifecycle_reuses_setup_and_inspection(in_project, monkeypatch):
+    """The new paths preserve explicit init and the inspection JSON schema."""
+    runner = CliRunner()
+    setup = [
+        "init",
+        "host",
+        "20.0",
+        "--edition",
+        "ce",
+        "--dry-run",
+        "--odoo-command",
+        "custom-odoo",
+    ]
+    canonical = runner.invoke(main, setup)
+    alias = runner.invoke(main, ["env", *setup])
+    assert canonical.exit_code == alias.exit_code == 0, alias.output
+    assert alias.output == canonical.output
+    assert "Dry run" in alias.output
+
+    monkeypatch.setattr(
+        "osh.commands.init_info_cmd.database_exists",
+        lambda *a, **kw: None,
+    )
+    canonical = runner.invoke(main, ["init", "info", "--json"])
+    alias = runner.invoke(main, ["env", "info", "--json"])
+    assert canonical.exit_code == alias.exit_code == 0, alias.output
+    facts = json.loads(alias.output)
+    assert facts == json.loads(canonical.output)
+    assert facts["project"] == str(in_project)
 
 
 def test_discovery_uses_registered_metadata_without_loading_runtime_or_plugin(
