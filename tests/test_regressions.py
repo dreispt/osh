@@ -26,17 +26,8 @@ from osh.plugins.osh_backup.sources.ssh import SshSource
 from .helpers import git, make_bare_repo, make_git_project
 
 
-def test_bare_init_binds_runtime_init_options(tmp_path, monkeypatch, user_config):
-    """A bare ``osh init`` must bind the merged runtime init options.
-
-    ``osh init`` with no arguments dispatches through the group callback,
-    which invoked the default command via ``ctx.invoke(command)`` — a path
-    that fills defaults from the command's static params only and never
-    runs ``parse_args``. The runtime options merged dynamically by
-    ``get_params`` (e.g. venv's ``--odoo-source``) were never bound, so a
-    stored ``init.runtime`` default crashed init with
-    ``AttributeError: 'Init' object has no attribute 'odoo_source'``.
-    """
+def test_explicit_init_binds_runtime_init_options(tmp_path, monkeypatch, user_config):
+    """Explicit setup using a stored runtime still binds merged runtime options."""
     target = tmp_path / "fresh"
     target.mkdir()
     (target / ".git").mkdir()
@@ -54,7 +45,7 @@ def test_bare_init_binds_runtime_init_options(tmp_path, monkeypatch, user_config
         lambda self, target, **kw: calls.append(kw) or True,
     )
 
-    result = CliRunner().invoke(main, ["init"])
+    result = CliRunner().invoke(main, ["init", "--yes"])
 
     assert result.exit_code == 0, result.output
     assert calls and "odoo_source" in calls[0]

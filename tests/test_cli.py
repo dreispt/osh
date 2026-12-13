@@ -3,10 +3,72 @@
 import re
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from osh.cli import main
 from osh.utils.plugin_registry import PluginSpec, plugin_registry
+
+
+@pytest.mark.parametrize(
+    "args, example, pointer",
+    [
+        ([], "osh init venv 20.0", "osh --help"),
+        (["db"], "osh db copy <source-db> --to-current", "osh db --help"),
+    ],
+)
+def test_bare_group_shows_short_discovery(
+    tmp_path, monkeypatch, args, example, pointer
+):
+    """Discovery works outside a project and leaves detailed flags to help."""
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "target"
+    target.mkdir()
+    runner = CliRunner()
+    summary = runner.invoke(main, ["--no-input", "-C", str(target), *args])
+    assert summary.exit_code == 0, summary.output
+    assert Path.cwd() == target
+    assert example in summary.output
+    assert pointer in summary.output
+    assert "Options:" not in summary.output
+    assert not list(target.iterdir())
+    detailed = runner.invoke(main, [*args, "--help"])
+    assert detailed.exit_code == 0, detailed.output
+    assert "Options:" in detailed.output
+    if args:
+        assert "drop" in detailed.output
+        assert "osh db drop" not in summary.output
+
+
+def test_discovery_uses_registered_metadata_without_loading_runtime_or_plugin(
+    tmp_path, monkeypatch
+):
+    """A discovery view never loads unavailable or lazy implementations."""
+    from osh.cli_utils import LazyCommand
+
+    monkeypatch.chdir(tmp_path)
+
+    def fail(*args, **kwargs):
+        pytest.fail("Discovery loaded an implementation")
+
+    monkeypatch.setattr(
+        "osh.commands.init_cmd.runtime_meta",
+        lambda: {"host": "Host", "custom": "Custom runtime"},
+    )
+    monkeypatch.setattr("osh.commands.init_cmd.get_runtime_class", fail)
+    backup = main.commands["db"].commands.get("backup")
+    if isinstance(backup, LazyCommand):
+        monkeypatch.setattr(backup, "load", fail)
+    runner = CliRunner()
+    for args in (["init"], ["init", "--help"], ["db"], ["db", "--help"]):
+        result = runner.invoke(main, args)
+        assert result.exit_code == 0, result.output
+        if args == ["init", "--help"]:
+            assert "custom" in result.output
+    monkeypatch.delitem(main.commands["db"].commands, "backup", raising=False)
+    result = runner.invoke(main, ["db"])
+    assert result.exit_code == 0, result.output
+    assert "osh db backup " not in result.output
 
 
 def test_version_flag_prints_version():

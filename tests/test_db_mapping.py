@@ -2,6 +2,7 @@
 
 import contextlib
 import importlib
+import inspect
 import json
 import shutil
 import subprocess
@@ -1055,6 +1056,41 @@ def test_db_set_gitless_uses_default_branch(tmp_project, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "Branch 'default' will use database 'mydb'" in result.output
     assert get_project_config(tmp_project, "db", "default") == "mydb"
+
+
+@pytest.mark.parametrize("exists", [False, True, None])
+def test_db_show_only_suggests_copy_when_target_is_absent(
+    in_project, monkeypatch, exists
+):
+    """A copy hint requires a confirmed absent target and stays out of JSON."""
+    from osh import echo
+    from osh.cli import main
+
+    monkeypatch.setattr(
+        "osh.commands.db_cmd.database_exists",
+        lambda *args, **kwargs: exists,
+    )
+    runner_options = (
+        {"mix_stderr": False}
+        if "mix_stderr" in inspect.signature(CliRunner).parameters
+        else {}
+    )
+    runner = CliRunner(**runner_options)
+    result = runner.invoke(main, ["db", "show"])
+    assert result.exit_code == 0, result.output
+    hint = "osh db copy <source-db> --to-current"
+    assert (hint in result.stderr) is (exists is False)
+    assert hint not in result.stdout
+    result = runner.invoke(main, ["db", "show", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["exists"] is exists
+    assert hint not in result.stderr
+    try:
+        result = runner.invoke(main, ["--silent", "db", "show"])
+    finally:
+        echo.reset_cache()
+    assert result.exit_code == 0, result.output
+    assert hint not in result.output
 
 
 def test_db_show_gitless_reports_default(tmp_project, monkeypatch):
