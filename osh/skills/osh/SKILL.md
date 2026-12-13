@@ -31,6 +31,8 @@ assuming a command exists or guessing its flags:
   the instructions here look stale
 - Bare `osh`, `osh init`, and `osh db` — short command overviews; use
   explicit setup arguments to initialize a project.
+- `osh env` — lifecycle overview; use `osh env info` to inspect and
+  `osh env stop --list` to preview teardown.
 
 Commands that change something usually accept `--dry-run` to print the
 assembled action without performing it; `--verbose` shows the commands

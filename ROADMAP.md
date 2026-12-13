@@ -5,7 +5,7 @@ This document tracks planned improvements and future development work for the Os
 ## CLI discovery and environment navigation
 
 See the [CLI discovery spec](specs/cli-discovery.md) for the short
-command overviews and the deferred `osh env` proposal.
+command overviews and the `osh env` lifecycle group.
 
 ## Agent-friendly surface
 

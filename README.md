@@ -100,7 +100,8 @@ full session.
 
 | Command                            | What it does                                                                                                       |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `osh init [version] [dir]`         | Initialise a project; `osh init <runtime>` selects the runtime; bare run reports status                            |
+| `osh env`                          | Find setup (`init`), inspection (`info`), and teardown (`stop`) commands                                           |
+| `osh init [version] [dir]`         | Initialise a project or select a runtime explicitly; bare `osh init` shows setup guidance                          |
 | `osh odoo [args]`                  | Run Odoo with the project's env auto-configured (`osh odoo shell`, `osh odoo -u mymod`, ...)                       |
 | `osh exec`                         | Enter the project's runtime environment or run a command in it                                                     |
 | `osh stop`                         | Stop whatever the active runtime left running                                                                      |

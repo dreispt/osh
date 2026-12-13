@@ -11,6 +11,8 @@ section collects the release notes for the next version as changes land on
 - Bare `osh`, `osh init`, and `osh db` show short, read-only overviews.
   Use `osh init info` to inspect the environment, or pass a runtime,
   version, or setup option to initialize it.
+- `osh env` groups setup, inspection, and stop commands. The existing
+  `osh init`, `osh init info`, and `osh stop` paths still work.
 
 ### Odoo 20.0
 

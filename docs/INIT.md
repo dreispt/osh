@@ -16,6 +16,10 @@ osh init 19.0    # asks your runtime once, then sets everything up
 osh odoo         # Odoo runs — config, addons path and database handled
 ```
 
+Run `osh env` for the lifecycle overview. `osh env init`, `osh env info`,
+and `osh env stop` are alternate paths to `osh init`, `osh init info`,
+and `osh stop`. Preview teardown with `osh env stop --list`.
+
 ## What init does
 
 Explicit setup performs the runtime-independent base setup:

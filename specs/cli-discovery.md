@@ -1,6 +1,6 @@
 # CLI discovery and environment navigation
 
-**Status:** Implemented (short overviews and hints); `osh env` deferred
+**Status:** Implemented (not yet shipped)
 **Date:** 2026-12-13
 **Scope:** Osh command-line help, environment navigation, and next-step hints
 **Related:** `specs/db-target-safety.md`, `docs/SCRIPTING.md`, `DEVELOP.md`
@@ -15,7 +15,7 @@ discoverable in separate command branches (`osh init info` and `osh stop`).
 
 ## Contract
 
-- Bare `osh`, `osh init`, and `osh db` print a short intro, a
+- Bare `osh`, `osh init`, `osh db`, and `osh env` print a short intro, a
   curated set of commands with an action for each, and the matching
   `--help` pointer. These are successful invocations (exit 0), not usage
   errors. They work without an initialized project and do not prompt,
@@ -28,8 +28,7 @@ discoverable in separate command branches (`osh init info` and `osh stop`).
 - The root overview teaches the common path: set up with an explicit
   runtime (`osh init venv 20.0` when available), start Odoo (`osh odoo`),
   run a command or open a shell (`osh exec`), find the branch database
-  (`osh db`), and inspect or stop the environment (`osh init info`,
-  `osh stop --list`).
+  (`osh db`), and find environment lifecycle commands (`osh env`).
 - The init overview points to explicit setup, `osh init info` for status,
   and `osh stop --list` to preview teardown. A zero-argument init never
   sets up a project, even when a version default is available. Explicit
@@ -42,14 +41,15 @@ discoverable in separate command branches (`osh init info` and `osh stop`).
   discovery when available; point to `osh db restore --help` rather than
   suggesting a restore against an unspecified target. Keep destructive
   operations out of the quick overview, not out of full help.
-- Deferred: `osh env` would be a lifecycle group, not a second spelling
-  for the init parser. It links setup (`osh env init`), inspection
-  (`osh env info`), and teardown (`osh env stop`). These paths reuse the
-  existing command behavior, including options, plugin extensions,
-  outputs, and exit codes. Keep `osh init`, `osh init info`, and
-  `osh stop` supported; do not require a script migration for any
-  explicit command. Show `osh env stop --list` in the overview before
-  mentioning the stopping action.
+- `osh env` is a lifecycle group, not a second spelling for the init
+  parser. `osh env init`, `osh env info`, and `osh env stop` use the same
+  commands as `osh init`, `osh init info`, and `osh stop`. Keep both
+  paths, including options, JSON, exit codes, plugin extensions, and
+  init subcommands contributed by plugins. Help and usage can show the
+  invoked path. Bare `osh env init` still shows setup guidance rather
+  than running setup. The overview lists `osh env stop --list` before
+  the stopping action. An installed top-level command named `env`
+  follows the existing plugin-prefix collision rule.
 - Bare `osh odoo` still runs Odoo and bare `osh exec` still opens the
   runtime shell. Keep their own help and argument forwarding unchanged.
 - Keep follow-up hints small: after successful setup, point to `osh odoo`
@@ -73,6 +73,8 @@ discoverable in separate command branches (`osh init info` and `osh stop`).
   usable before setup. Explicit inspection commands own live status.
 - 2026-12-13: Ship short overviews and hints first. Defer `osh env` until
   there is a reason to add another path to the existing lifecycle commands.
+- 2026-12-13: Add `osh env` as requested. Register the existing commands
+  under it rather than forwarding argv or duplicating option definitions.
 
 ## Tasks
 
@@ -82,7 +84,7 @@ discoverable in separate command branches (`osh init info` and `osh stop`).
       without eager loading; preserve explicit setup and Odoo/exec dispatch.
 - [x] Add the short views for `osh`, `osh init`, and `osh db` and update
       documentation for the bare-init change and exit codes.
-- [ ] Add `osh env` and cover parity with the existing lifecycle commands,
+- [x] Add `osh env` and cover parity with the existing lifecycle commands,
       including `--list --json` and plugin extension behavior. Check that an
       installed command with the same name follows the existing collision rule.
 - [x] Add the two workflow hints and verify JSON and silent output stay

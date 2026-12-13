@@ -142,6 +142,8 @@ def main(ctx, silent, verbose, debug, no_input, directories):  # noqa: D401
     or run any command inside it. Use `osh odoo` to run Odoo in that
     environment, and `osh stop` to stop what the runtime left running.
 
+    Use `osh env` to find setup, inspection, and teardown in one place.
+
     Every command and subcommand has its own `--help`; commands that
     change something usually accept `--dry-run` to show what they would
     do. `--verbose` prints the commands being run, `--debug` adds exit
@@ -205,8 +207,7 @@ def main(ctx, silent, verbose, debug, no_input, directories):  # noqa: D401
                 ("odoo", "Start Odoo in the active runtime."),
                 ("exec", "Open a runtime shell or run a command."),
                 ("db", "Find and manage the branch database."),
-                ("init info", "Inspect the current environment."),
-                ("stop --list", "See what the runtime would stop."),
+                ("env", "Set up, inspect, or stop the environment."),
             ],
         )
 
@@ -319,6 +320,7 @@ warn_unresolved_meta()
 # listed in a separate help section (see NaturalOrderGroup.format_commands).
 _COMMAND_ORDER = [
     "init",
+    "env",
     "stop",
     "odoo",
     "exec",

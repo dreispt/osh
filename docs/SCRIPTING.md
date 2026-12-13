@@ -12,7 +12,8 @@ interactively. This page documents the contract those callers rely on.
 | 2    | Usage error — bad flags, missing arguments, invalid input     |
 | 3    | Interactive input required — see `--no-input` below           |
 
-Bare `osh`, `osh init`, and `osh db` print short overviews and exit 0.
+Bare `osh`, `osh init`, `osh db`, and `osh env` print short overviews and
+exit 0.
 Scripts must use explicit setup (for example, `osh init venv 20.0
 --yes`) or `osh init info --json` for status.
 
@@ -50,9 +51,11 @@ parses cleanly:
   file to pass to `osh db restore`, while `id`/`filename` remain the
   deprecated `cache:<filename>` restore reference
 - `osh db remote list --json` — named backup sources
-- `osh stop --list --json` — what `osh stop` would tear down
-- `osh init info [--json]` — the resolved environment (roots, runtime,
-  Odoo version/edition, database, config paths, interpreter) in one call
+- `osh stop --list --json` (`osh env stop --list --json`) — what
+  `osh stop` would tear down
+- `osh init info [--json]` (`osh env info --json`) — the resolved
+  environment (roots, runtime, Odoo version/edition, database, config
+  paths, interpreter) in one call
 - `osh init extra-addons list --json` — registered addon paths
 
 `osh -C DIR` (repeatable, like `git -C`) runs any command as if invoked
