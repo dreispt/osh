@@ -13,7 +13,12 @@ from click.testing import CliRunner
 
 from osh.commands.db_cmd import db
 from osh.config import get_project_config, set_project_config
-from osh.db import resolve_branch, resolve_db_name, sanitize_db_name
+from osh.db import (
+    resolve_branch,
+    resolve_db_name,
+    resolve_test_db_name,
+    sanitize_db_name,
+)
 
 requires_git = pytest.mark.skipif(
     shutil.which("git") is None, reason="git not available"
@@ -65,8 +70,126 @@ def test_default_key_is_not_used_as_a_pattern(tmp_project):
 
 def test_generated_name_when_unconfigured(tmp_project):
     """An unconfigured branch falls back to ``<project>-<branch>``."""
-    assert resolve_db_name(tmp_project, branch="fix/bug-1") == "project-fix-bug-1"
-    assert resolve_db_name(tmp_project, branch="release/19.0") == "project-release-19.0"
+    assert resolve_db_name(tmp_project, branch="fix-bug-1") == "project-fix-bug-1"
+    assert resolve_db_name(tmp_project, branch="release-19.0") == "project-release-19.0"
+
+
+def test_generated_name_encodes_branch_slashes(tmp_project):
+    """A slash in a simple branch name encodes as ``--``.
+
+    ``fix/bug-1`` becomes ``project-fix--bug-1`` — distinct from the plain
+    ``fix-bug-1`` branch's ``project-fix-bug-1`` without a hash. The name
+    is deterministic and fits PostgreSQL's 63-byte limit.
+    """
+    slash = resolve_db_name(tmp_project, branch="fix/bug-1")
+    dash = resolve_db_name(tmp_project, branch="fix-bug-1")
+    assert slash != dash
+    assert slash == "project-fix--bug-1"
+    assert len(slash.encode()) <= 63
+    # Deterministic: the same branch always resolves to the same name.
+    assert resolve_db_name(tmp_project, branch="fix/bug-1") == slash
+    release = resolve_db_name(tmp_project, branch="release/19.0")
+    assert release == "project-release--19.0"
+
+
+def test_generated_name_round_trips_through_db_set(tmp_project, monkeypatch):
+    """A generated ``--``-encoded name survives ``db set``/``db show`` verbatim.
+
+    ``db set``, ``db copy`` and ``db drop`` all sanitize their database
+    arguments — an encoded ``--`` that did not survive sanitization would
+    silently retarget a different database when a user pinned the
+    generated name.
+    """
+    generated = resolve_db_name(tmp_project, branch="fix/bug-1")
+    assert generated == "project-fix--bug-1"
+    assert sanitize_db_name(generated) == generated
+
+    monkeypatch.chdir(tmp_project)
+    result = CliRunner().invoke(db, ["set", generated, "--branch", "default"])
+    assert result.exit_code == 0, result.output
+    assert "Not inside an Osh project" not in result.output
+
+    result = CliRunner().invoke(db, ["show", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["database"] == generated
+
+
+def test_generated_test_db_name_round_trips_through_sanitizer(tmp_project, monkeypatch):
+    """Generated ``_oshtest`` database names also survive sanitization."""
+    monkeypatch.setattr(
+        "osh.db.resolve_branch", lambda base, branch: branch or "fix/bug-1"
+    )
+    test_name = resolve_test_db_name(tmp_project, None, None)
+    assert test_name == "project-fix--bug-1_oshtest"
+    assert sanitize_db_name(test_name) == test_name
+
+
+def test_oshtest_suffix_branches_do_not_collide_with_test_db(tmp_project, monkeypatch):
+    """``main``'s test database is ``project-main_oshtest``.
+
+    Test databases use the ``_oshtest`` suffix, so the legacy ``main-test``
+    branch keeps its plain ``project-main-test`` name — but a branch
+    literally named ``main_oshtest`` would resolve to ``main``'s test
+    database, so it is hashed instead and the two names stay distinct.
+    """
+    monkeypatch.setattr("osh.db.resolve_branch", lambda base, branch: branch or "main")
+    test_db = resolve_test_db_name(tmp_project, None, None)
+    legacy_branch_db = resolve_db_name(tmp_project, branch="main-test")
+    oshtest_branch_db = resolve_db_name(tmp_project, branch="main_oshtest")
+
+    assert test_db == "project-main_oshtest"
+    assert legacy_branch_db == "project-main-test"
+    assert oshtest_branch_db != test_db
+    assert "_osh_" in oshtest_branch_db
+
+
+def test_generated_test_db_name_overlong_branch_ends_in_oshtest(
+    tmp_project, monkeypatch
+):
+    """A hashed test database name keeps the ``_oshtest`` ending.
+
+    A branch too long for PostgreSQL's 63-byte limit gets the deterministic
+    ``_osh_<hash>`` form — the ``_oshtest`` marker must survive hashing so
+    the name still reads as a generated test database.
+    """
+    long_branch = "topic/" + "x" * 75
+    monkeypatch.setattr(
+        "osh.db.resolve_branch", lambda base, branch: branch or long_branch
+    )
+    test_name = resolve_test_db_name(tmp_project, None, None)
+
+    assert "_osh_" in test_name
+    assert test_name.endswith("_oshtest")
+    assert len(test_name.encode()) <= 63
+    assert sanitize_db_name(test_name) == test_name
+
+
+def test_generated_name_hashes_ambiguous_branch_forms(tmp_project):
+    """Branch forms that ``--`` encoding cannot tell apart get hashed.
+
+    ``feature/foo`` encodes cleanly as ``project-feature--foo``, but a
+    literal ``feature--foo`` would produce the same text, and
+    ``feature-/foo``/``feature/-foo``/``Feature/foo`` fold onto adjacent
+    separators or a colliding case-folded form — those fall back to the
+    deterministic ``_osh_<hash>`` name so no two branches silently share
+    a database.
+    """
+    branches = (
+        "feature/foo",
+        "feature--foo",
+        "feature-/foo",
+        "feature/-foo",
+        "Feature/foo",
+    )
+    names = {branch: resolve_db_name(tmp_project, branch=branch) for branch in branches}
+
+    assert names["feature/foo"] == "project-feature--foo"
+    for branch in branches[1:]:
+        assert "_osh_" in names[branch], branch
+    assert len(set(names.values())) == len(names)
+    for name in names.values():
+        assert sanitize_db_name(name) == name
+        assert len(name.encode()) <= 63
 
 
 def test_auto_value_raises_clear_error(tmp_project):
@@ -945,6 +1068,11 @@ def test_db_show_gitless_reports_default(tmp_project, monkeypatch):
 
 def test_db_show_json(tmp_project, monkeypatch):
     """`osh db show --json` emits the branch/database facts as JSON."""
+    # The catalog probe answers "f" — the database does not exist.
+    monkeypatch.setattr(
+        "osh.db.run_in_runtime",
+        lambda *args, **kwargs: (0, "f\n", ""),
+    )
     monkeypatch.chdir(tmp_project)
     result = CliRunner().invoke(db, ["show", "--json"])
     assert result.exit_code == 0, result.output

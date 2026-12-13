@@ -192,7 +192,7 @@ def test_test_wraps_odoo_with_install_and_test_enable(
     assert "--test-enable" in result.output
     assert "--no-http" in result.output
     assert "--stop-after-init" in result.output
-    assert "Using database: project-default-test" in result.output
+    assert "Using database: project-default_oshtest" in result.output
     # --db-filter lives in the generated config, not on the command line
     assert "--db-filter" not in result.output
     assert "--config" not in result.output

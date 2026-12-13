@@ -81,16 +81,19 @@ def patched_restore_no_project(monkeypatch, pg_db):
         "neutralize_scripts": [],
         "dropped": [],
         "created": [],
+        "promoted": [],
         "db_name": None,
     }
 
     monkeypatch.setattr(
-        "osh.plugins.osh_backup.restore_cmd.drop_db",
-        lambda base, db, **kw: state["dropped"].append(db),
-    )
-    monkeypatch.setattr(
         "osh.plugins.osh_backup.restore_cmd.create_db",
         lambda base, db, **kw: state["created"].append(db),
+    )
+    monkeypatch.setattr(
+        "osh.plugins.osh_backup.restore_ops.promote_restore",
+        lambda base, target, staging, recovery, **kw: state["promoted"].append(
+            (target, staging, recovery)
+        ),
     )
     monkeypatch.setattr(
         "osh.plugins.osh_backup.restore_ops.restore_dump",
@@ -413,8 +416,17 @@ def test_db_restore_outside_project_force_gates_existing_target(
 
     result = CliRunner().invoke(restore, [str(dump), "--force"])
     assert result.exit_code == 0, result.output
-    assert patched_restore_no_project["dropped"] == [name]
-    assert patched_restore_no_project["created"] == [name]
+    # The live database is never dropped: the dump lands in a staging
+    # database that is then promoted over the target.
+    assert patched_restore_no_project["dropped"] == []
+    (created,) = patched_restore_no_project["created"]
+    assert created.startswith("osh-restore-")
+    assert patched_restore_no_project["restore"] == [(dump.resolve(), created, False)]
+    assert len(patched_restore_no_project["promoted"]) == 1
+    target, staging, recovery = patched_restore_no_project["promoted"][0]
+    assert target == name
+    assert staging == created
+    assert recovery.startswith("osh-recovery-")
 
 
 # Project-bound commands stay project-bound ---------------------------------

@@ -54,8 +54,8 @@ def test_restore_uses_latest_cache(patched_restore, in_project):
     assert get_last_db(in_project) == db_name
 
 
-def test_restore_cache_id(patched_restore, in_project):
-    """`osh db restore cache:<id>` selects the correct cached backup."""
+def test_restore_cache_filename(patched_restore, in_project):
+    """`osh db restore cache:<filename>` selects the named cached backup."""
     cache_dir = in_project / ".osh" / "backups"
     cache_dir.mkdir(parents=True)
     first = cache_dir / "first.dump"
@@ -64,7 +64,7 @@ def test_restore_cache_id(patched_restore, in_project):
     second.write_bytes(b"y")
 
     runner = CliRunner()
-    result = runner.invoke(restore, ["cache:2"])
+    result = runner.invoke(restore, ["cache:first.dump"])
 
     assert result.exit_code == 0, result.output
     assert patched_restore["restore"] == [(first, patched_restore["db_name"], False)]
@@ -109,8 +109,10 @@ def test_restore_dry_run(patched_restore, in_project):
     assert patched_restore["restore"] == [(dump, patched_restore["db_name"], True)]
     assert patched_restore["dropped"] == []
     assert patched_restore["created"] == []
-    assert patched_restore["neutralize"]
-    assert patched_restore["neutralize"][0]["dry_run"] is True
+    # Dry-run previews neutralization without invoking `osh odoo` — no
+    # config generation, no runtime start, no database writes.
+    assert patched_restore["neutralize"] == []
+    assert "Would neutralize" in result.output
 
 
 def test_restore_db_exists_no_force(in_project, monkeypatch, pg_db):
@@ -155,8 +157,17 @@ def test_restore_db_exists_confirms_on_tty(
     accepted = CliRunner().invoke(restore, [str(dump)], input="y\n")
 
     assert accepted.exit_code == 0, accepted.output
-    assert patched_restore["dropped"] == [db_name]
-    assert patched_restore["created"] == [db_name]
+    # The live database is never dropped: the dump lands in a staging
+    # database that is then promoted over the target.
+    assert patched_restore["dropped"] == []
+    (created,) = patched_restore["created"]
+    assert created.startswith("osh-restore-")
+    assert patched_restore["restore"] == [(dump.resolve(), created, False)]
+    assert len(patched_restore["promoted"]) == 1
+    target, staging, recovery = patched_restore["promoted"][0]
+    assert target == db_name
+    assert staging == created
+    assert recovery.startswith("osh-recovery-")
 
 
 def test_restore_db_exists_no_input_requires_force(
@@ -258,6 +269,9 @@ def test_backup_list_cached_backups(in_project):
     assert "first.dump" in result.output
     assert "https://host?db=prod" in result.output
     assert result.output.index("second.zip") < result.output.index("first.dump")
+    # File-first phase: the listing shows usable file paths, not just names.
+    assert str(first) in result.output
+    assert str(second) in result.output
 
     result = runner.invoke(backup_list, ["--reverse", "--limit", "1"])
 
@@ -444,16 +458,26 @@ def test_restore_dump_streams_file_via_stdin(monkeypatch, in_project, tmp_path):
     restore_dump(in_project, dump, "testdb", dry_run=False)
 
     argv, payload = calls[0]
-    assert argv == ["pg_restore", "--verbose", "--no-owner", "--dbname", "testdb"]
+    assert argv == [
+        "pg_restore",
+        "--verbose",
+        "--no-owner",
+        "--exit-on-error",
+        "--no-password",
+        "--dbname",
+        "testdb",
+    ]
     assert payload == b"PGDMP-dump-contents"
 
 
-def test_restore_sql_gz_pipes_gunzip_via_stdin(monkeypatch, in_project, tmp_path):
-    """`.sql.gz` backups stream through `gunzip -c | psql` in the runtime."""
+def test_restore_sql_gz_decompresses_via_stdin(monkeypatch, in_project, tmp_path):
+    """`.sql.gz` backups decompress on the host and stream to `psql`."""
+    import gzip
+
     from osh.plugins.osh_backup.restore_ops import restore_dump
 
     dump = tmp_path / "backup.sql.gz"
-    dump.write_bytes(b"\x1f\x8b" + b"\x00" * 20)
+    dump.write_bytes(gzip.compress(b"SELECT 1;\n"))
 
     calls = []
 
@@ -467,8 +491,34 @@ def test_restore_sql_gz_pipes_gunzip_via_stdin(monkeypatch, in_project, tmp_path
     restore_dump(in_project, dump, "testdb", dry_run=False)
 
     argv, payload = calls[0]
-    assert argv == ["sh", "-c", "gunzip -c | psql -d testdb"]
-    assert payload == b"\x1f\x8b" + b"\x00" * 20
+    assert argv == ["psql", "-X", "-w", "-v", "ON_ERROR_STOP=1", "-d", "testdb"]
+    assert payload == b"SELECT 1;\n"
+
+
+def test_restore_sql_gz_truncated_fails_before_psql(monkeypatch, in_project, tmp_path):
+    """A corrupt ``.sql.gz`` fails during host decompression — psql never runs."""
+    import gzip
+
+    import click
+    import pytest
+
+    from osh.plugins.osh_backup.restore_ops import restore_dump
+
+    dump = tmp_path / "backup.sql.gz"
+    dump.write_bytes(gzip.compress(b"SELECT 1;\n" * 100)[:20])
+
+    calls = []
+
+    def mock_run_in_runtime(ctx, base, argv, **kwargs):
+        calls.append(argv)
+        return (0, "", "")
+
+    monkeypatch.setattr(
+        "osh.plugins.osh_backup.restore_ops.run_in_runtime", mock_run_in_runtime
+    )
+    with pytest.raises(click.ClickException, match="decompress"):
+        restore_dump(in_project, dump, "testdb", dry_run=False)
+    assert calls == []
 
 
 def test_restore_zip_streams_sql_and_installs_filestore(
@@ -509,7 +559,7 @@ def test_restore_zip_streams_sql_and_installs_filestore(
     restore_dump(in_project, backup, "testdb", dry_run=False)
 
     argv, payload = calls[0]
-    assert argv == ["psql", "-d", "testdb"]
+    assert argv == ["psql", "-X", "-w", "-v", "ON_ERROR_STOP=1", "-d", "testdb"]
     assert payload == b"SELECT 1;"
 
     content, db_name = installed[0]
@@ -559,15 +609,21 @@ def test_export_filestore_missing_returns_false(monkeypatch, in_project, tmp_pat
 
 def test_restore_uses_content_detection(monkeypatch, in_project):
     """`osh db restore` falls back to content detection when metadata and extension fail."""
+    import io
+    import zipfile
+
     from osh.plugins.osh_backup.format_detect import detect_backup_format_by_content
     from osh.plugins.osh_backup.restore_ops import restore_dump
 
     cache_dir = in_project / ".osh" / "backups"
     cache_dir.mkdir(parents=True)
 
-    # Create a file with unknown extension but ZIP content
+    # A real zip with an unknown extension but ZIP content
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("dump.sql", "SELECT 1;")
     backup = cache_dir / "backup.unknown"
-    backup.write_bytes(b"PK\x03\x04" + b"\x00" * 12)  # ZIP file header
+    backup.write_bytes(buf.getvalue())
 
     # First verify content detection works
     detected = detect_backup_format_by_content(backup)
@@ -656,6 +712,221 @@ def test_restore_top_level_alias_is_gone(patched_restore, in_project):
 
     assert result.exit_code != 0
     assert not patched_restore["restore"]
+
+
+# Promotion ------------------------------------------------------------------
+
+
+def _stage_promote_filestores(monkeypatch, tmp_path, in_project):
+    """Real filestore dirs plus fakes for ``promote_restore``'s DB seam.
+
+    Returns ``(filestore_dir, psql_calls, result)``. The filestore moves
+    run for real — ``move_filestore`` shells out through the host
+    runtime — while the maintenance probe and the rename transaction's
+    psql are faked; *result* controls the fake's ``(rc, stderr)``.
+    """
+    from osh.plugins.osh_backup import restore_ops
+    from osh.runtimes import HostRuntime
+
+    data_dir = tmp_path / "odoo-data"
+    filestore = data_dir / "filestore"
+    for name, payload in (
+        ("restore-target", "old-target-bytes"),
+        ("osh-restore-stage1", "new-staging-bytes"),
+    ):
+        (filestore / name).mkdir(parents=True)
+        (filestore / name / "payload.txt").write_text(payload)
+
+    class _Runtime(HostRuntime):
+        def odoo_data_dir(self, base):
+            return data_dir
+
+    monkeypatch.setattr("osh.db.resolve_runtime", lambda base, **kw: _Runtime())
+    monkeypatch.setattr(
+        restore_ops, "_maintenance_db", lambda *args, **kwargs: "postgres"
+    )
+    calls = []
+    result = {"rc": 0, "stderr": ""}
+
+    def fake_run_in_runtime(ctx, base, argv, **kwargs):
+        calls.append((argv, kwargs.get("input")))
+        return result["rc"], "", result["stderr"]
+
+    monkeypatch.setattr(restore_ops, "run_in_runtime", fake_run_in_runtime)
+    return filestore, calls, result
+
+
+def test_promote_restore_swaps_filestores_and_runs_rename(
+    monkeypatch, tmp_path, in_project
+):
+    """A successful promotion rotates filestores, then renames in one txn."""
+    from osh.plugins.osh_backup import restore_ops
+
+    filestore, calls, _ = _stage_promote_filestores(monkeypatch, tmp_path, in_project)
+    target, staging, recovery = (
+        "restore-target",
+        "osh-restore-stage1",
+        "osh-recovery-prev9",
+    )
+
+    restore_ops.promote_restore(in_project, target, staging, recovery)
+
+    # Payloads landed under the promoted names — no cross-name leakage.
+    assert (filestore / target / "payload.txt").read_text() == ("new-staging-bytes")
+    assert (filestore / recovery / "payload.txt").read_text() == ("old-target-bytes")
+    assert not (filestore / staging).exists()
+
+    # One rename transaction on the maintenance database, names bound
+    # as psql variables.
+    assert len(calls) == 1
+    argv, sql = calls[0]
+    assert argv[0] == "psql"
+    assert "ON_ERROR_STOP=1" in argv
+    assert argv[argv.index("-d") + 1] == "postgres"
+    for var, name in (
+        ("target", target),
+        ("recovery", recovery),
+        ("staging", staging),
+    ):
+        assert f"{var}={name}" in argv
+    assert 'ALTER DATABASE :"target" RENAME TO :"recovery"' in sql
+    assert 'ALTER DATABASE :"staging" RENAME TO :"target"' in sql
+
+
+def test_promote_restore_sql_error_rolls_back_filestores(
+    monkeypatch, tmp_path, in_project
+):
+    """psql exit 3 means the transaction rolled back — filestores return."""
+    import click
+    import pytest
+
+    from osh.plugins.osh_backup import restore_ops
+
+    filestore, calls, result = _stage_promote_filestores(
+        monkeypatch, tmp_path, in_project
+    )
+    result["rc"] = 3
+    result["stderr"] = "ERROR:  could not rename database"
+    target, staging, recovery = (
+        "restore-target",
+        "osh-restore-stage1",
+        "osh-recovery-prev9",
+    )
+
+    with pytest.raises(click.ClickException, match="Could not promote"):
+        restore_ops.promote_restore(in_project, target, staging, recovery)
+
+    # Every filestore is back where it started.
+    assert (filestore / target / "payload.txt").read_text() == ("old-target-bytes")
+    assert (filestore / staging / "payload.txt").read_text() == ("new-staging-bytes")
+    assert not (filestore / recovery).exists()
+    assert len(calls) == 1
+
+
+def test_promote_restore_rejects_a_concurrent_cutover(
+    monkeypatch, tmp_path, in_project
+):
+    """Another cutover cannot move the filestore while the first is renaming."""
+    import click
+    import pytest
+
+    from osh.plugins.osh_backup import restore_ops
+
+    filestore, calls, _ = _stage_promote_filestores(monkeypatch, tmp_path, in_project)
+    target, staging, recovery = (
+        "restore-target",
+        "osh-restore-stage1",
+        "osh-recovery-prev9",
+    )
+    second = "osh-restore-stage2"
+    (filestore / second).mkdir()
+    (filestore / second / "payload.txt").write_text("second-staging-bytes")
+    rename = restore_ops.run_in_runtime
+    attempted = False
+
+    def rename_with_contention(*args, **kwargs):
+        nonlocal attempted
+        if not attempted:
+            attempted = True
+            with pytest.raises(click.ClickException, match="locked"):
+                restore_ops.promote_restore(
+                    in_project, target, second, "osh-recovery-prev10"
+                )
+        return rename(*args, **kwargs)
+
+    monkeypatch.setattr(restore_ops, "run_in_runtime", rename_with_contention)
+    restore_ops.promote_restore(in_project, target, staging, recovery)
+    assert len(calls) == 1
+    assert (filestore / target / "payload.txt").read_text() == "new-staging-bytes"
+    assert (filestore / recovery / "payload.txt").read_text() == "old-target-bytes"
+    assert (filestore / second / "payload.txt").read_text() == "second-staging-bytes"
+
+
+def test_promote_restore_refuses_to_break_a_linked_copy(
+    monkeypatch, tmp_path, in_project
+):
+    """An existing linked copy keeps its attachments and blocks promotion."""
+    import click
+    import pytest
+
+    from osh.plugins.osh_backup import restore_ops
+
+    filestore, calls, _ = _stage_promote_filestores(monkeypatch, tmp_path, in_project)
+    target, staging, recovery = (
+        "restore-target",
+        "osh-restore-stage1",
+        "osh-recovery-prev9",
+    )
+    (filestore / "branch-copy").symlink_to(f"./{target}", target_is_directory=True)
+    with pytest.raises(click.ClickException, match="branch-copy"):
+        restore_ops.promote_restore(in_project, target, staging, recovery)
+    assert not calls
+    assert (filestore / "branch-copy" / "payload.txt").read_text() == (
+        "old-target-bytes"
+    )
+    assert (filestore / staging / "payload.txt").read_text() == "new-staging-bytes"
+    assert not (filestore / recovery).exists()
+
+
+def test_failed_promotion_only_unlocks_after_a_known_rollback(
+    monkeypatch, tmp_path, in_project
+):
+    """An unknown-outcome promotion keeps the lock; a rolled-back one frees it."""
+    import click
+    import pytest
+
+    from osh.plugins.osh_backup import restore_ops
+
+    filestore, calls, result = _stage_promote_filestores(
+        monkeypatch, tmp_path, in_project
+    )
+    target, staging, recovery = (
+        "restore-target",
+        "osh-restore-stage1",
+        "osh-recovery-prev9",
+    )
+
+    # rc 3: the rename transaction rolled back, so the filestores return
+    # and the cutover lock is released.
+    result["rc"] = 3
+    result["stderr"] = "ERROR:  could not rename database"
+    with pytest.raises(click.ClickException, match="Could not promote"):
+        restore_ops.promote_restore(in_project, target, staging, recovery)
+    assert (filestore / target / "payload.txt").read_text() == "old-target-bytes"
+
+    # rc 2: the outcome is unknown — filestores stay rotated and the
+    # lock is kept until an operator reconciles the databases.
+    result["rc"] = 2
+    result["stderr"] = "FATAL:  connection lost"
+    with pytest.raises(click.ClickException, match="outcome is unknown"):
+        restore_ops.promote_restore(in_project, target, staging, recovery)
+    assert (filestore / target / "payload.txt").read_text() == "new-staging-bytes"
+    assert (filestore / recovery / "payload.txt").read_text() == "old-target-bytes"
+
+    # The retained lock refuses the next cutover before anything moves.
+    with pytest.raises(click.ClickException, match="locked"):
+        restore_ops.promote_restore(in_project, target, staging, recovery)
+    assert len(calls) == 2
 
 
 # Post-restore extensions ---------------------------------------------------
