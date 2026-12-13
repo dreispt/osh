@@ -3,15 +3,15 @@
 import json
 import shutil
 import tempfile
-import zipfile
 from pathlib import Path
 
 import click
 
 from .... import echo
-from ....backup_sources import BackupSource, SourceError, now_stamp
-from ....common import decode_stderr, get_odoo_data_dir, merged_env, run_subprocess
-from ....db import export_filestore, psql_rows, run_in_runtime
+from ....backup_archive import write_odoo_zip
+from ....backup_sources import BackupSource, now_stamp
+from ....common import get_odoo_data_dir, merged_env, run_subprocess
+from ....db import dump_database, export_filestore, psql_rows, run_in_runtime
 
 
 class DbSource(BackupSource):
@@ -50,14 +50,17 @@ Examples:
 
     def fetch(self, output, *, dry_run=False):
         if self.output_format in ("dump", "sql"):
-            format_flag = "-Fc" if self.output_format == "dump" else "-Fp"
-            # --no-owner matches Odoo's dump_db: OWNER TO statements fail
-            # when restoring under a different role (e.g. odoo.sh's `odoo` user).
-            args = ["pg_dump", "--no-owner", format_flag, self.db_name]
             if dry_run:
+                format_flag = "-Fc" if self.output_format == "dump" else "-Fp"
+                # --no-owner matches Odoo's dump_db: OWNER TO statements fail
+                # when restoring under a different role (e.g. odoo.sh's `odoo` user).
+                args = ["pg_dump", "--no-owner", format_flag, self.db_name]
                 echo.info(f"Would run: {' '.join(args)} > {output}", err=True)
                 return
-            self._run_dump(args, output)
+            dump_format = "custom" if self.output_format == "dump" else "plain"
+            dump_database(
+                None, self.base, self.db_name, output, dump_format=dump_format
+            )
             return
 
         if self.output_format == "zip":
@@ -69,61 +72,26 @@ Examples:
                 return
             self._fetch_zip(output)
 
-    def _run_pg_dump(self, args, output_file):
-        """Run pg_dump through the active runtime, writing stdout to *output_file*."""
-        if self.base is None:
-            # Outside a project there is no runtime context — run on the host.
-            return run_subprocess(
-                args, env=merged_env(), stdout=output_file, text=False
-            )
-        return run_in_runtime(None, self.base, args, stdout=output_file, text=False)
-
-    def _checked_pg_dump(self, args, output_file):
-        """Run pg_dump, raising ``SourceError`` when it is missing or fails."""
-        returncode, _, stderr = self._run_pg_dump(args, output_file)
-        if returncode is None:
-            raise SourceError("Could not locate `pg_dump`. Is PostgreSQL installed?")
-        if returncode != 0:
-            raise SourceError(f"pg_dump failed: {decode_stderr(stderr)}")
-
-    def _run_dump(self, args, output):
-        with output.open("wb") as f:
-            self._checked_pg_dump(args, f)
-
     def _fetch_zip(self, output):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             dump_sql = tmp_path / "dump.sql"
-            # --no-owner matches Odoo's dump_db (see above).
-            dump_args = ["pg_dump", "--no-owner", "-Fp", self.db_name]
-            with dump_sql.open("wb") as f:
-                self._checked_pg_dump(dump_args, f)
+            dump_database(None, self.base, self.db_name, dump_sql)
 
-            manifest_path = self._write_manifest(tmp_path)
+            manifest = self._manifest()
             filestore_dir = tmp_path / "filestore"
             found = self._export_filestore(filestore_dir)
-            with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as zf:
-                if manifest_path is not None:
-                    zf.write(manifest_path, "manifest.json")
-                if found:
-                    for path in filestore_dir.rglob("*"):
-                        if path.is_file():
-                            arcname = (
-                                "filestore/"
-                                + path.relative_to(filestore_dir).as_posix()
-                            )
-                            zf.write(path, arcname)
-                else:
-                    echo.warning(f"filestore not found for database '{self.db_name}'")
-                # dump.sql goes last, matching the order Odoo's dump_db writes.
-                zf.write(dump_sql, "dump.sql")
+            if not found:
+                echo.warning(f"filestore not found for database '{self.db_name}'")
+            write_odoo_zip(
+                output,
+                dump_sql,
+                manifest=manifest,
+                filestore=filestore_dir if found else None,
+            )
 
-    def _write_manifest(self, tmp_path):
-        """Write ``manifest.json`` like Odoo's ``dump_db_manifest``.
-
-        Returns the path, or ``None`` when the database is not an Odoo
-        database (no ``ir_module_module`` table) or metadata is unavailable.
-        """
+    def _manifest(self):
+        """Return an Odoo-style manifest, or None if metadata is unavailable."""
         modules = self._installed_modules()
         if modules is None:
             return None
@@ -134,9 +102,7 @@ Examples:
         pg_version = self._pg_version()
         if pg_version:
             manifest["pg_version"] = pg_version
-        path = tmp_path / "manifest.json"
-        path.write_text(json.dumps(manifest, indent=4), encoding="utf-8")
-        return path
+        return manifest
 
     def _odoo_release(self):
         """Return the runtime Odoo's ``version``/``version_info``/``major_version``."""

@@ -24,6 +24,8 @@ from .common import (
     env_root,
     find_project_repos,
     git_current_branch,
+    merged_env,
+    run_subprocess,
 )
 from .termui import choose, file_progress, human_duration, stdin_progress
 
@@ -180,6 +182,30 @@ def resolve_runtime(base, default="host"):
     if runtime_cls is None:
         raise click.ClickException(f"Unknown runtime: {target}")
     return runtime_cls()
+
+
+def dump_database(ctx, base, db_name, output, *, dump_format="plain"):
+    """Write a checked pg_dump to a caller-owned path.
+
+    Use the active project runtime, or host libpq settings if *base* is
+    None. The caller is responsible for staging and publishing *output*.
+    """
+    if dump_format not in ("plain", "custom"):
+        raise ValueError(f"Unsupported pg_dump format: {dump_format}")
+    argv = ["pg_dump", "--no-owner", "--format", dump_format, "-d", db_name]
+    with open(output, "wb") as stream:
+        if base is None:
+            code, _, stderr = run_subprocess(
+                argv, env=merged_env(), stdout=stream, text=False
+            )
+        else:
+            code, _, stderr = run_in_runtime(ctx, base, argv, stdout=stream, text=False)
+    if code is None:
+        raise click.ClickException(
+            "Could not locate `pg_dump`. Is PostgreSQL installed?"
+        )
+    if code != 0:
+        raise click.ClickException(f"pg_dump failed: {decode_stderr(stderr)}")
 
 
 def run_in_runtime(
