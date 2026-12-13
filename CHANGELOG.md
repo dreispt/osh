@@ -6,6 +6,19 @@ section collects the release notes for the next version as changes land on
 
 ## Unreleased
 
+### Osh and plugin version checks
+
+- `osh update --check` reports the latest stable release (`--json` for
+  scripts). `osh update` previews or performs an upgrade only for a
+  verified, unpinned pipx install of the official GitHub source.
+- `osh plug list` lists installed plugin packages offline, and
+  `osh plug check` compares known sources — including the Contrib
+  bundle's tracked ref — without installing anything.
+- `osh update --auto-check on` opts interactive `osh odoo` and
+  `osh exec` launches into a five-day release check with a one-time
+  stderr notice; off by default and never triggered by scripts,
+  `--json`, `--silent`, or non-interactive runs.
+
 ## 2.2.0 — 2026-12-13
 
 ### CLI discovery

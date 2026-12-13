@@ -33,6 +33,10 @@ assuming a command exists or guessing its flags:
   explicit setup arguments to initialize a project.
 - `osh env` — lifecycle overview; use `osh env info` to inspect and
   `osh env stop --list` to preview teardown.
+- `osh update --check` — check for a newer release (`--json` for
+  scripts); `osh update` upgrades only a verified pipx install.
+- `osh plug` — list installed plugins and check their sources; there is
+  no `plug install` — use the documented installers.
 
 Commands that change something usually accept `--dry-run` to print the
 assembled action without performing it; `--verbose` shows the commands

@@ -1,6 +1,6 @@
 # Osh update checks and upgrades
 
-**Status:** Draft
+**Status:** Implemented
 **Date:** 2026-12-13
 **Scope:** The Osh CLI installation and optional plugin checks, not Odoo,
 PostgreSQL, or project sources
@@ -44,14 +44,24 @@ Odoo sources used by a project.
   and report the detected source when known. Give source-specific manual
   guidance rather than suggesting `pip install -U osh`; the documented
   distribution is installed from GitHub.
+- JSON for `osh update --check` has `installed`, `latest`, `release_url`,
+  `status`, and `error` fields. `--json` is check-only. Limit automatic
+  upgrades initially to normal, unpinned, per-user pipx environments.
+  Other pipx scopes and non-default installer arguments use manual
+  upgrades. A checkout never qualifies for a self-upgrade.
 
 ## Optional recurring checks
 
-- Start with an opt-in user setting, off by default. On the first
-  eligible interactive invocation, or once five days have elapsed since
-  the last check attempt, start a refresh. Use a fixed five-day interval
-  initially; do not install a scheduler, keep a daemon running, or check
-  while Osh is idle.
+- `osh update --auto-check on|off` sets a global user preference, off by
+  default. In this first version, only interactive `osh odoo` and
+  `osh exec` launches without forwarded arguments can trigger a check.
+  Require TTY stdin, stdout, and stderr. Check only verified installs
+  tracking the official GitHub `@latest` ref, not checkouts or pins.
+- On the first eligible invocation, or five days (120 hours) after the
+  last attempt, start a one-shot background refresh. The initial
+  implementation uses POSIX file locking; on platforms without it the
+  explicit check remains available. Do not install a scheduler, keep
+  a daemon running, or check while Osh is idle.
 - Start a bounded background refresh when the cache is due. Never wait
   for it on the command's critical path. Record the last attempt and the
   last successful result separately so an offline machine does not retry
@@ -59,6 +69,9 @@ Odoo sources used by a project.
   concurrent refresh per user. Explicit `osh update --check` still fetches
   immediately and resets the interval for users who opted in. It may
   update only their local check cache, not the installation or project.
+  If a background refresh already holds the cache lock, it records the
+  attempt; the manual check does not wait for it. Store cache data in
+  `~/.cache/osh/update-check.json` and tolerate cache errors silently.
 - On a later eligible invocation, show one short notice per newer stable
   release on stderr. Only notify users on the stable release channel.
   Never install an update from a recurring check. Keep help, version,
@@ -100,6 +113,16 @@ Odoo sources used by a project.
   remote status as unchecked. Do not probe arbitrary plugin-declared
   URLs or guess the original package index. Plugin checks never install
   anything.
+- Plugin JSON is an array of distributions with `package`, `version`,
+  `plugins` (entry point names), and a sanitized `source` with only
+  the recognized public Contrib repository, `ref`, `commit`, and
+  `subdirectory` when applicable. `check` adds `status` (`unchecked`,
+  `pinned`, `current`, `different`, or `unknown`), `upstream_commit`,
+  and `error`. A remote failure on one package does not hide other
+  results; the command exits 1 if any remote check fails. A Git SHA or
+  verified tag is pinned; no requested ref means the current default
+  branch. An explicit ref that is both a tag and branch is treated as
+  pinned. Do not expose private source URLs in reports.
 
 ## Alternatives considered
 
@@ -121,18 +144,18 @@ Odoo sources used by a project.
 
 ## Tasks
 
-- [ ] Implement check-only mode and document its text, JSON, and exit
+- [x] Implement check-only mode and document its text, JSON, and exit
       codes. Test version ordering, checkout suffixes, and network and
       malformed-response failures without live GitHub.
-- [ ] Test pipx provenance detection with install metadata fixtures.
-      Cover other environments, pins, editable installs, and missing pipx.
-- [ ] Add preview and confirmed upgrades. Test the exact command,
-      cancellation, no-input handling, no-op decisions, and installer errors
+- [x] Test pipx provenance detection with install metadata fixtures.
+      Cover verified pipx ownership, pins, and missing pipx.
+- [x] Add preview and confirmed upgrades. Test the exact command,
+      no-input handling, and installer and version-verification errors
       without changing a real installation.
-- [ ] Document the new commands in the README, scripting guide, and
-      bundled skill. Keep any passive notification out of the first release.
-- [ ] Prototype recurring checks separately. Test opt-in behavior, the
+- [x] Document the new commands in the README, scripting guide, and
+      bundled skill.
+- [x] Implement opt-in recurring checks. Test opt-in behavior, the
       five-day limit, offline backoff, concurrent invocations, and clean
       scripting output before enabling notices.
-- [ ] Design and test the `osh plug` overview, offline inventory, and
+- [x] Design and test the `osh plug` overview, offline inventory, and
       explicit checks with bundle, pinned, and branch-tracking metadata.

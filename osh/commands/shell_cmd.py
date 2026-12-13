@@ -194,6 +194,15 @@ class ShellRun(CommandHandler):
         # ambient libpq environment. Plain ``osh exec`` still requires
         # a project.
         self.base = find_project_root(required=not self.use_db_env)
+        if (
+            not self.use_db_env
+            and not self.dry_run
+            and not self.extra_args
+            and self.ctx.info_name == "exec"
+        ):
+            from ..update_check import maybe_check
+
+            maybe_check()
         self.runtime = db_module.resolve_runtime(self.base)
         if self.base is not None:
             check_run_diagnostics(
