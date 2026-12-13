@@ -37,10 +37,14 @@ stdout; diagnostics stay on stderr, so `osh ... --json 2>/dev/null`
 parses cleanly:
 
 - `osh db show --json` — branch → database resolution and existence
+  (`exists` is `null` when the database cannot be probed — e.g. the
+  runtime is down — never a guessed `false`)
 - `osh db list --json` — project databases (plus plugin extras such as
   dangling filestores)
 - `osh config show --json` — the project's `.osh/config.toml` sections
-- `osh db backups --json` — cached backups
+- `osh db backups --json` — cached backups; each entry's `path` is the
+  file to pass to `osh db restore`, while `id`/`filename` remain the
+  deprecated `cache:<filename>` restore reference
 - `osh db remote list --json` — named backup sources
 - `osh stop --list --json` — what `osh stop` would tear down
 - `osh init info [--json]` — the resolved environment (roots, runtime,

@@ -69,7 +69,11 @@ and diagnose instead of guessing.
 ## Databases follow branches — give each branch its own copy
 
 - Each branch automatically maps to its own database named
-  `<project>-<branch>`; branches never share data unless you say so.
+  `<project>-<branch>` (`/` encodes as `--`, so `fix/portal-count`
+  becomes `<project>-fix--portal-count`); branches whose names would
+  still collide or overflow PostgreSQL's limit get a deterministic
+  `_osh_<hash>` suffix instead. Branches never share data unless you
+  say so.
 - To hand a branch a copy of existing data, switch to the branch first,
   then `osh db copy <source-db> --to-current` — or simply run `osh odoo`
   and pick `[c]` (fast, linked filestore) or `[f]` (full independent

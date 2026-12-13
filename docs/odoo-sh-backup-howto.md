@@ -3,7 +3,7 @@
 The feature is split into two commands:
 
 - `osh db backup <source>` — fetches or dumps a backup and stores it in the project cache (`.osh/backups/`).
-- `osh db restore [<dump>]` — restores a local backup file into the current branch's database and neutralizes it. With no argument it picks the newest cached backup.
+- `osh db restore <path>` — restores a local backup file into the current branch's database and neutralizes it. The legacy cache selectors (no argument, `cache:<filename>`, a remote or source name) still work but print a deprecation warning.
 
 This guide covers the two ways to get a backup out of an Odoo.sh project.
 
@@ -151,18 +151,24 @@ osh db backup odoosh://my-user-my-repository-staging-25004381 --filestore
 
 The database name is read from the daily backup filename, and `osh` streams the filestore from `/home/odoo/data/filestore/<db_name>` over SSH into a zip that `osh db restore` can restore directly.
 
-This stores the `.sql.gz` file in `.osh/backups/`. To restore the newest cached backup:
+This stores the `.sql.gz` file in `.osh/backups/` and `osh db backup`
+prints its path. To restore it:
 
 ```bash
-osh db restore
+osh db restore .osh/backups/<printed-name>.sql.gz
 ```
 
-To see all cached backups and pick a specific one:
+To see all cached backups and pick a specific one, copy the Path column:
 
 ```bash
 osh db backups
-osh db restore cache:1
+osh db restore <path-from-listing>
 ```
+
+The legacy selectors — `osh db restore` with no argument,
+`cache:<filename>`, or a remote/source name — still resolve the newest
+cached backup but print a deprecation warning; existing cache files are
+never moved or deleted.
 
 `osh db restore` will create the target database, restore the dump, and neutralize it. The filestore is not restored from a plain daily dump; use `--filestore` when downloading via `odoosh://` or download the full `.zip` via the web UI if you need attachments.
 
@@ -170,10 +176,10 @@ osh db restore cache:1
 
 ## Summary
 
-| Method          | Command path                                                        | Full backup?                                          | Automation? | Authentication                        |
-| --------------- | ------------------------------------------------------------------- | ----------------------------------------------------- | ----------- | ------------------------------------- |
-| Web UI download | copy `.zip` into `.osh/backups/`, then `osh db restore`             | Yes (zip with dump + filestore)                       | Manual only | odoo.sh/GitHub login                  |
-| SSH daily dump  | `osh db backup odoosh://PROJECT-BRANCH-BUILD` then `osh db restore` | Partial by default (add `--filestore` for a full zip) | Scriptable  | SSH key configured in odoo.sh profile |
+| Method          | Command path                                                               | Full backup?                                          | Automation? | Authentication                        |
+| --------------- | -------------------------------------------------------------------------- | ----------------------------------------------------- | ----------- | ------------------------------------- |
+| Web UI download | copy `.zip` into `.osh/backups/`, then `osh db restore <path>`             | Yes (zip with dump + filestore)                       | Manual only | odoo.sh/GitHub login                  |
+| SSH daily dump  | `osh db backup odoosh://PROJECT-BRANCH-BUILD` then `osh db restore <path>` | Partial by default (add `--filestore` for a full zip) | Scriptable  | SSH key configured in odoo.sh profile |
 
 ---
 

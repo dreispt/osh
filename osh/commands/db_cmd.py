@@ -12,7 +12,9 @@ from ..db import (
     _psql_table_split,
     choose_db_name,
     copy_db,
-    db_exists,
+    database_exists,
+    project_db_prefix,
+    require_database_status,
     resolve_branch,
     resolve_db_name,
     run_in_runtime,
@@ -73,7 +75,12 @@ class Db(CommandHandler):
             return
         self.branch = resolve_branch(self.base, None)
         self.db_name = resolve_db_name(self.base, verbose=False)
-        self.exists = db_exists(self.base, self.db_name, ctx=self.ctx)
+        # A read-only preview must not start a stopped runtime: the
+        # catalog probe reports True/False, or None ("unknown") when the
+        # database cannot be reached — never a guessed answer.
+        self.exists = database_exists(
+            self.base, self.db_name, ctx=self.ctx, dry_run=True
+        )
         if self.as_json:
             emit_json(
                 {
@@ -85,7 +92,8 @@ class Db(CommandHandler):
             return
         echo.info(f"Branch:   {self.branch}")
         echo.info(f"Database: {self.db_name}")
-        echo.info(f"Exists:   {'yes' if self.exists else 'no'}")
+        exists_label = {True: "yes", False: "no", None: "unknown"}[self.exists]
+        echo.info(f"Exists:   {exists_label}")
 
     def _show_without_project(self):
         """Report the git branch context when no Osh project is present.
@@ -140,11 +148,7 @@ class Db(CommandHandler):
             raise click.ClickException(f"Could not list databases: {stderr.strip()}")
         # Outside a project there is no ``<project>-`` prefix: every
         # database is listed, exactly like ``--all``.
-        self.prefix = (
-            f"{sanitize_db_name(env_root(self.base).name)}-"
-            if self.base is not None
-            else None
-        )
+        self.prefix = project_db_prefix(self.base) if self.base is not None else None
         names = _list_db_names(stdout)
         self.db_names = set(names)
         listing_all = self.show_all or self.prefix is None
@@ -274,20 +278,29 @@ class Db(CommandHandler):
         from_name, to_name = self._copy_targets()
         if from_name == to_name:
             raise click.UsageError("Source and target database are the same.")
-        if not db_exists(self.base, from_name, ctx=self.ctx):
+        if not require_database_status(self.base, from_name, ctx=self.ctx):
             raise click.ClickException(f"Source database '{from_name}' does not exist.")
-        self._confirm_target_replace(to_name)
-        copy_db(self.base, from_name, to_name, ctx=self.ctx, filestore=self.filestore)
+        target_exists = require_database_status(self.base, to_name, ctx=self.ctx)
+        replace = self._confirm_target_replace(to_name, exists=target_exists)
+        copy_db(
+            self.base,
+            from_name,
+            to_name,
+            ctx=self.ctx,
+            filestore=self.filestore,
+            replace=replace,
+        )
 
-    def _confirm_target_replace(self, to_name):
+    def _confirm_target_replace(self, to_name, *, exists):
         """Gate replacing an existing target behind ``--force``.
 
-        Mirrors ``db drop``/``backup restore``: a TTY asks, a pipe fails
-        with instructions, and ``--no-input`` exits 3 naming the flag —
-        an existing target is never dropped silently.
+        Returns True when the copy may replace *to_name* — it exists and
+        the user approved (``--force`` or interactive confirmation) —
+        and False when the target is absent and must be created fresh,
+        so a database appearing after the probe is never dropped.
         """
-        if not db_exists(self.base, to_name, ctx=self.ctx):
-            return
+        if not exists:
+            return False
         confirm_or_force(
             f"Replace existing database '{to_name}'?",
             force=self.force,
@@ -295,6 +308,7 @@ class Db(CommandHandler):
                 f"Database '{to_name}' already exists. Use --force to replace it."
             ),
         )
+        return True
 
     def _copy_targets(self):
         """Resolve the ``db copy`` FROM/TO names.

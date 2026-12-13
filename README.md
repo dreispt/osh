@@ -67,9 +67,14 @@ and then start Odoo:
 # Create a project directory
 cd my-odoo-project
 
-# Initialise it for Odoo 19.0 — on the first run you'll be asked which
-# runtime to use (the answer is remembered in ~/.config/osh/config.toml)
-osh init 19.0
+# Initialise it for Odoo 19.0 on the venv runtime — use
+# `osh init docker 19.0` for the containerized stack instead; the
+# choice is remembered in ~/.config/osh/config.toml
+osh init venv 19.0
+
+# See what osh resolved for this project
+osh init info
+osh db show          # which database does this branch map to?
 
 # Run Odoo
 osh odoo
@@ -82,10 +87,10 @@ auto-discovered. `osh init` is safe to re-run at any time — see
 extra-addons` and the runtime subcommands.
 
 To restore a real database into the project: `osh db backup <source>`
-downloads a backup from a file or an Odoo database manager URL, and
-`osh db restore <source>` applies it to the current branch's
-database — see [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) for a
-full walkthrough.
+downloads a backup from a file or an Odoo database manager URL and
+prints the saved path, and `osh db restore <path>` applies that file to
+the current branch's database — see
+[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) for a full walkthrough.
 
 ## Commands
 

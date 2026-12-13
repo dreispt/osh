@@ -10,7 +10,7 @@ import click
 from ... import echo
 from ...commands.odoo_cmd import OdooRun
 from ...common import discover_module_names, find_project_root
-from ...db import db_exists, drop_db, resolve_test_db_name
+from ...db import db_exists, drop_db, require_database_status, resolve_test_db_name
 from ...handlers import CommandHandler
 
 
@@ -22,7 +22,7 @@ class TestRun(CommandHandler):
     with `--test-enable` so tests execute on the already installed modules.
     It runs on the project's active runtime; `--compose-file` is forwarded.
 
-    The test database is `<project>-<branch>-test` by default. On a fresh
+    The test database is `<project>-<branch>_oshtest` by default. On a fresh
     database, modules are first installed with `-i <modules>` and then tested
     with `-u <modules> --test-enable`. On an existing database, modules are
     updated and then tested in the same way.
@@ -55,7 +55,7 @@ class TestRun(CommandHandler):
     @click.option(
         "--db",
         "test_db",
-        help="Test database name (defaults to <project>-<branch>-test).",
+        help="Test database name (defaults to <project>-<branch>_oshtest).",
     )
     @click.option(
         "--current-db",
@@ -76,7 +76,8 @@ class TestRun(CommandHandler):
         "--dropdb",
         is_flag=True,
         help="Drop the test database before running tests, then "
-        "install modules on a fresh database.",
+        "install modules on a fresh database. An existing generated "
+        "target requires an explicit --db NAME.",
     )
     @click.option(
         "--http",
@@ -124,21 +125,28 @@ class TestRun(CommandHandler):
         ):
             raise click.ClickException(f"Current database '{db_name}' does not exist.")
 
-        # In dry-run mode we skip the live database check so tests don't prompt
-        # for a PostgreSQL password when no credentials are configured. We
-        # assume the install path so the plan is shown.
-        if self.dry_run:
-            need_install = not self.current_db
-        else:
-            need_install = not self.current_db and (
-                self.dropdb or not db_exists(base, db_name, ctx=ctx)
-            )
-
-        if self.dropdb and not self.current_db:
+        need_install = False
+        if not self.current_db:
             if self.dry_run:
-                echo.info("Would drop and recreate the test database first.", err=True)
+                need_install = True
+                if self.dropdb:
+                    echo.info(
+                        f"Would recreate test database '{db_name}' "
+                        "(an existing target requires --db NAME).",
+                        err=True,
+                    )
+            elif self.dropdb:
+                if require_database_status(base, db_name, ctx=ctx):
+                    if not self.test_db:
+                        raise click.ClickException(
+                            f"Test database '{db_name}' already exists. "
+                            f"Pass --db {db_name} with --dropdb to select "
+                            "it explicitly."
+                        )
+                    drop_db(base, db_name, ctx=ctx)
+                need_install = True
             else:
-                drop_db(base, db_name, ctx=ctx)
+                need_install = not db_exists(base, db_name, ctx=ctx)
 
         # Build base Odoo arguments shared between install and test invocations.
         base_odoo_args = ["-d", db_name]

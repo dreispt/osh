@@ -1,8 +1,11 @@
 """Named backup sources ("remotes") for ``osh db backup``/``osh db restore``.
 
 Remotes give a backup source string a short, stable name — git-remote style —
-so ``osh db backup prod`` / ``osh db restore prod`` work instead of retyping a
-full ``odoosh://``/``https://`` URL. They are stored in the project's
+so ``osh db backup prod`` works instead of retyping a full
+``odoosh://``/``https://`` URL. ``osh db restore <name>`` still resolves the
+newest cached backup fetched from the remote, but prints a deprecation
+warning — prefer the backup file path printed by ``osh db backup`` or listed
+by ``osh db backups``. Remotes are stored in the project's
 ``.osh/config.toml`` under the ``[remote]`` section, next to the ``[db]``
 branch mappings.
 """
@@ -88,8 +91,9 @@ class DbRemote(CommandHandler):
     """Manage named backup sources (git-remote style).
 
     A remote maps a short name to a backup source string, so
-    ``osh db backup prod`` and ``osh db restore prod`` can be used instead of
-    the full source URL.
+    ``osh db backup prod`` can be used instead of the full source URL.
+    ``osh db restore <name>`` still works as a deprecated selector for the
+    newest cached backup fetched from that source.
     """
 
     _cli_name = "db.remote"
@@ -98,7 +102,7 @@ class DbRemote(CommandHandler):
     @click.argument("name")
     @click.argument("source")
     def add(self):
-        """Register SOURCE under NAME for use with ``osh db backup``/``restore``.
+        """Register SOURCE under NAME for ``osh db backup``.
 
         NAME must not look like a source URL or cache reference, so it stays
         unambiguous when used as an argument to ``osh db backup``/``osh db

@@ -11,25 +11,44 @@ for filestores), so no host file path needs to be reachable inside the
 runtime environment — this also works when the project root is not mounted
 in the container at all.
 
-## `osh db backup <source>`
+## `osh db backup <source> [<output>]`
 
-Fetches a backup into the project cache (`.osh/backups/`) and records it in
-the backup metadata. Supported source schemes:
+Saves a backup file and prints its path. In a project, the default
+destination is `.osh/backups/`. The download is staged to a temporary
+file and published without replacing — an existing destination is an
+error, so choose another name; failed downloads leave nothing behind,
+and `--dry-run` creates no directories or metadata. Supported sources:
 
 - `db://<name>` — dump a live database reachable from the active runtime.
 - `http(s)://...` — download a dump archive (e.g. a nightly export URL).
 - `odoosh://...` — download from an Odoo.sh project.
 - `ssh://...` — fetch over SSH.
-- `cache:<n>` — reuse the n-th cached backup without re-fetching.
 - A remote name (see below) resolves to the source configured for it.
 
-## `osh db restore [<source|cache:n>]`
+## `osh db restore <path>`
 
-Restores a backup into the project database. Detects the dump format
+Restores a backup file into the project database — pass the path `osh db
+backup` printed or the Path column of `osh db backups`. Legacy cache
+selectors still work but print a deprecation warning with the selected
+path. These include no argument, `cache:<filename>`, a cached basename,
+a remote name, and a backup source URL. Detects the dump format
 (custom/tar/plain SQL/directory), restores with `pg_restore` or `psql`
 accordingly, then runs the Odoo restore pipeline: installs a neutralized
 database (`neutralize`), so filestore-less or production dumps are safe to
 use locally.
+
+Replacing an existing database is staged, never in-place: the backup is
+restored and neutralized into an `osh-restore-*` database, then promoted —
+the live database is renamed to a reported `osh-recovery-*` name inside
+the same transaction (kept, never dropped). Filestore directories rotate
+with the rename; stop Odoo connections to the target before promoting.
+
+Osh locks the cutover in the runtime's data directory and refuses to
+promote if another database's filestore links to the target. Restore to
+a different name or make linked copies independent first. Do not copy,
+drop, or modify the target concurrently. If a cutover is interrupted or
+its outcome is uncertain, inspect the reported databases and filestores
+before removing the reported lock directory.
 
 Afterwards every resolved `*.sql` script runs in sorted order, so a project
 can extend neutralization without patching osh. Scripts are merged from
@@ -45,7 +64,13 @@ override a bundled default, place a same-named script in either directory.
 
 Lists the backups in the project cache, newest first. `--limit N` caps the
 number of entries shown (default 20) and `--reverse` lists oldest first. The
-`#` column is the id accepted by `osh db restore cache:<n>`.
+Path column shows the file to pass to `osh db restore`; the filename remains
+the deprecated `cache:<filename>` selector and never changes when the
+listing is reordered or new backups arrive. Entries a `cache:<filename>`
+reference cannot select — numeric names or links escaping the cache — are
+path-only: `--json` reports their `id` as `null`. Legacy numeric
+`cache:<n>` references are rejected with instructions to list the backups
+again.
 
 ## `osh db remote`
 
@@ -54,9 +79,10 @@ number of entries shown (default 20) and `--reverse` lists oldest first. The
   (`<name> = <source>`), next to the `[db]` database mapping.
 - `osh db remote list` — list configured remotes.
 
-Once a remote exists, `osh db backup <name>` fetches from it and
-`osh db restore <name>` restores the newest cached entry fetched from that
-remote.
+Once a remote exists, `osh db backup <name>` fetches from it; `osh db
+restore <name>` still resolves the newest cached entry fetched from that
+remote as a deprecated selector — it prints a warning, so prefer the
+backup path.
 
 ## Extending sources
 
