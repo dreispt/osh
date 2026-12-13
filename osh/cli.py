@@ -147,7 +147,8 @@ def main(ctx, silent, verbose, debug, no_input, directories):  # noqa: D401
     docs/SCRIPTING.md for the scripting contract.
 
     Plugins add commands and runtimes; they are Python packages installed
-    into the osh environment (e.g. `pipx inject osh osh-contrib`, or
+    into the osh environment (e.g.
+    `pipx inject osh git+https://github.com/dreispt/osh-contrib`, or
     `pip install` when osh was installed with pip). See docs/PLUGINS.md for
     the plugin system documentation.
 
