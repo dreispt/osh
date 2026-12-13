@@ -6,6 +6,8 @@ section collects the release notes for the next version as changes land on
 
 ## Unreleased
 
+## 2.2.0 — 2026-12-13
+
 ### CLI discovery
 
 - Bare `osh`, `osh init`, and `osh db` show short, read-only overviews.
