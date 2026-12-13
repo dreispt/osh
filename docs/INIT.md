@@ -5,8 +5,8 @@ hand-built virtualenvs, no hand-edited `odoo.conf`, no remembering which
 addons paths this project needs — `osh init` detects the Odoo version,
 fetches or adopts the sources, wires up the runtime you pick, and keeps
 everything it creates inside a single `.osh/` directory you can delete to
-uninstall. Re-running it is always safe: a second `osh init` repairs what
-changed instead of starting over.
+uninstall. Re-running it is always safe: a second explicit setup repairs
+what changed instead of starting over.
 
 ## Quickstart
 
@@ -18,7 +18,7 @@ osh odoo         # Odoo runs — config, addons path and database handled
 
 ## What init does
 
-Every `osh init` performs the runtime-independent base setup:
+Explicit setup performs the runtime-independent base setup:
 
 - Creates `.osh/` — all Osh state lives in this directory.
 - Detects the Odoo version from the project when `VERSION` is not given,
@@ -143,9 +143,9 @@ deleted.
 
 Init is idempotent — safe to re-run at any time:
 
-- A bare `osh init` inside an initialised project only reports status:
-  the recorded version and edition, the active runtime, and the runtimes
-  available.
+- Bare `osh init` shows a short command overview without inspecting or
+  configuring a runtime. Use `osh init info` to inspect the resolved
+  environment, or pass a setup argument or option to initialize it.
 - `osh init <version>` or `osh init <runtime>` re-applies setup and
   repairs what changed — a modified `requirements.txt` is reinstalled
   into the venv, the generated Compose stack is regenerated for a new

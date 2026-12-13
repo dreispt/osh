@@ -5,7 +5,7 @@ from pathlib import Path
 import click
 
 from .. import echo
-from ..cli_utils import confirm_or_force, emit_json, handler_group
+from ..cli_utils import confirm_or_force, emit_json, handler_group, show_overview
 from ..common import env_root, find_git_root, find_project_root, git_current_branch
 from ..db import (
     _list_db_names,
@@ -94,6 +94,12 @@ class Db(CommandHandler):
         echo.info(f"Database: {self.db_name}")
         exists_label = {True: "yes", False: "no", None: "unknown"}[self.exists]
         echo.info(f"Exists:   {exists_label}")
+        if self.exists is False:
+            echo.info(
+                "Copy an existing database with: "
+                "osh db copy <source-db> --to-current",
+                err=True,
+            )
 
     def _show_without_project(self):
         """Report the git branch context when no Osh project is present.
@@ -421,7 +427,22 @@ class Db(CommandHandler):
         echo.success(f"Unset branch '{self.branch}'")
 
 
-db = handler_group("db", Db)
+def _show_db_overview(ctx):
+    show_overview(
+        ctx,
+        "osh db",
+        "Your Git branch selects the default database in an Osh project.",
+        [
+            ("show", "Show the current branch database and whether it exists."),
+            ("list", "List project databases."),
+            ("copy <source-db> --to-current", "Copy a database to this branch."),
+            ("backup <source>", "Save a backup to a file."),
+            ("restore --help", "See how to restore a backup file safely."),
+        ],
+    )
+
+
+db = handler_group("db", Db, overview=_show_db_overview)
 
 
 def _filter_db_listing(output, prefix):

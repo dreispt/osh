@@ -6,6 +6,12 @@ section collects the release notes for the next version as changes land on
 
 ## Unreleased
 
+### CLI discovery
+
+- Bare `osh`, `osh init`, and `osh db` show short, read-only overviews.
+  Use `osh init info` to inspect the environment, or pass a runtime,
+  version, or setup option to initialize it.
+
 ### Odoo 20.0
 
 - `osh init` now offers Odoo 20.0 and preselects it when no version is

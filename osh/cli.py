@@ -12,6 +12,7 @@ import click
 from . import __version__, cli_utils, echo
 from .cli_utils import NaturalOrderGroup
 from .commands import COMMANDS
+from .commands.init_cmd import init_setup_example
 from .utils.plugin_loader import (
     declared_meta,
     load_group_commands,
@@ -83,7 +84,12 @@ def _plugin_reports():
 CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
 
 
-@click.group(context_settings=CONTEXT_SETTINGS, cls=NaturalOrderGroup)
+@click.group(
+    context_settings=CONTEXT_SETTINGS,
+    cls=NaturalOrderGroup,
+    invoke_without_command=True,
+    no_args_is_help=False,
+)
 @click.option(
     "--version",
     is_flag=True,
@@ -131,11 +137,10 @@ def main(ctx, silent, verbose, debug, no_input, directories):  # noqa: D401
 
     Usage: osh [--silent | --verbose | --debug] [-C DIR] <command> [args]
 
-    Use `osh init` to initialize an Odoo environment in a project, and
-    `osh init <runtime>` to set up a runtime (host, venv, docker, ...).
-    Use `osh exec` to enter the runtime environment or run any command
-    inside it. Use `osh odoo` to run Odoo in that environment, and
-    `osh stop` to stop what the runtime left running.
+    Use `osh init <runtime> <version>` to set up or `osh init info` to
+    inspect the project. Use `osh exec` to enter the runtime environment
+    or run any command inside it. Use `osh odoo` to run Odoo in that
+    environment, and `osh stop` to stop what the runtime left running.
 
     Every command and subcommand has its own `--help`; commands that
     change something usually accept `--dry-run` to show what they would
@@ -186,6 +191,24 @@ def main(ctx, silent, verbose, debug, no_input, directories):  # noqa: D401
     base = find_project_root(required=False)
     # Set config with CLI verbosity override
     echo.set_config(verbosity=verbosity, base=base)
+
+    if ctx.invoked_subcommand is None:
+        cli_utils.show_overview(
+            ctx,
+            "osh",
+            "Odoo Shell: set up and work in an Odoo environment.",
+            [
+                (
+                    f"init {init_setup_example()}",
+                    "Set up an Odoo environment.",
+                ),
+                ("odoo", "Start Odoo in the active runtime."),
+                ("exec", "Open a runtime shell or run a command."),
+                ("db", "Find and manage the branch database."),
+                ("init info", "Inspect the current environment."),
+                ("stop --list", "See what the runtime would stop."),
+            ],
+        )
 
 
 # Register all sub-commands from the dedicated package

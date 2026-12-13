@@ -12,6 +12,10 @@ interactively. This page documents the contract those callers rely on.
 | 2    | Usage error — bad flags, missing arguments, invalid input     |
 | 3    | Interactive input required — see `--no-input` below           |
 
+Bare `osh`, `osh init`, and `osh db` print short overviews and exit 0.
+Scripts must use explicit setup (for example, `osh init venv 20.0
+--yes`) or `osh init info --json` for status.
+
 Code 3 is only produced on the no-input path: when `--no-input` or
 `OSH_NO_INPUT` is set, a command that would prompt exits with 3 instead
 of blocking — **no default is substituted**. The error message names

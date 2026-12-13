@@ -29,6 +29,8 @@ assuming a command exists or guessing its flags:
 - `osh <command> <subcommand> --help` — options for a subcommand
 - `osh skill` — prints the current version of this file; re-run it if
   the instructions here look stale
+- Bare `osh`, `osh init`, and `osh db` — short command overviews; use
+  explicit setup arguments to initialize a project.
 
 Commands that change something usually accept `--dry-run` to print the
 assembled action without performing it; `--verbose` shows the commands
