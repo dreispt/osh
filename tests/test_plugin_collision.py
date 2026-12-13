@@ -2,6 +2,7 @@
 
 import importlib
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -26,6 +27,28 @@ def test_collision_with_core_command_is_renamed(pip_install):
     assert cli.main.commands["init"].callback.__module__ == "osh.commands.init_cmd"
     assert "fake-init" in cli.main.commands
     assert cli.main.commands["fake-init"].callback.__module__ == "fake"
+
+
+def test_env_keeps_a_conflicting_plugin_command_reachable(monkeypatch, capsys):
+    """A plugin named env is prefixed rather than replacing the lifecycle group."""
+    from osh import cli
+
+    @click.command("env")
+    def plugin_env():
+        click.echo("plugin env")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "osh.utils.plugin_loader.load_plugins",
+            lambda: [("fake", plugin_env)],
+        )
+        importlib.reload(cli)
+    assert "registered as 'fake-env'" in capsys.readouterr().err
+    runner = CliRunner()
+    assert "osh env info" in runner.invoke(cli.main, ["env"]).output
+    result = runner.invoke(cli.main, ["fake-env"])
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "plugin env"
 
 
 def test_collision_between_plugins_is_renamed(pip_install, capsys):

@@ -6,9 +6,10 @@ from ... import echo
 from ...cli_utils import confirm_or_force, deprecated_option
 from ...common import find_project_root
 from ...db import (
-    db_exists,
+    database_exists,
     drop_db,
     get_last_db,
+    require_database_status,
     resolve_db_name,
     sanitize_db_name,
     unset_project_config,
@@ -79,7 +80,7 @@ class DbDrop(CommandHandler):
                 "A database name is required outside an Osh project — "
                 "pass it as an argument or with -d/--database."
             )
-        exists = db_exists(base, name, ctx=ctx)
+        exists = require_database_status(base, name, ctx=ctx)
         has_filestore = filestore_exists(ctx, base, name)
         if not exists and not has_filestore:
             echo.info(f"Database '{name}' does not exist — nothing to drop.")
@@ -97,7 +98,9 @@ class DbDrop(CommandHandler):
         )
         if exists:
             drop_db(base, name, ctx=ctx)
-            if db_exists(base, name, ctx=ctx):
+            # The stricter catalog probe must confirm the drop — an
+            # unreachable probe is "unknown", not "dropped".
+            if database_exists(base, name, ctx=ctx) is not False:
                 raise click.ClickException(f"Could not drop database '{name}'.")
             echo.success(f"Dropped database '{name}'")
         remove_filestore(ctx, base, name)

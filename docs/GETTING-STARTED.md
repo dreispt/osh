@@ -43,11 +43,12 @@ pipx inject osh --force git+https://github.com/dreispt/osh-contrib
 
 ## Initialise a project
 
-Go to your project directory and run init with the Odoo version:
+Go to your project directory and run init with the Odoo version and a
+runtime — `venv` here; use `docker` for the containerized stack:
 
 ```bash
 cd my-odoo-project
-osh init 19.0
+osh init venv 19.0
 ```
 
 Init shows you a plan before it writes anything: it creates `.osh/`,
@@ -56,6 +57,8 @@ detects or asks the Odoo version and edition, asks which _runtime_ to use
 `osh odoo` just works:
 
 ```bash
+osh init info       # what did osh resolve for this project?
+osh db show         # which database does this branch map to?
 osh odoo
 ```
 
@@ -86,9 +89,17 @@ osh db unset --branch staging
 
 Behind the scenes the mapping lives in `.osh/config.toml`: exact branch
 names win over glob patterns (`feature/*`), then a `default` key, then
-the generated `<project>-<branch>` name. `osh db list` shows the
-databases that exist for the project — and filestore leftovers that
-`osh db drop` removes. The project root doesn't even need to be a git
+the generated `<project>-<branch>` name, with `/` encoded as `--`:
+`feature/foo` becomes `<project>-feature--foo` while `feature-foo`
+stays `<project>-feature-foo`. Ambiguous names (such as a literal
+`feature--foo`), names ending in `_oshtest`, and names that would exceed
+PostgreSQL's 63-byte limit get a deterministic `_osh_<hash>` suffix.
+Use `osh db show` to see the resolved name. To keep using a database
+from an older naming scheme, verify it belongs to the branch, then
+pin it with `osh db set <name> --branch <branch>`. Osh does not
+automatically rename or reattach existing databases.
+`osh db list` shows the databases that exist for the project — and
+filestore leftovers that `osh db drop` removes. The project root doesn't even need to be a git
 repo: without one, osh reads the branch the repositories below it share
 (and falls back to `default` when they disagree).
 
@@ -106,21 +117,40 @@ A fresh empty database is rarely what you want. `osh db backup` and
 fetch, then restore:
 
 ```bash
-osh db backup https://myserver.odoo.com/web/database/manager
-osh db backups                     # what's in the local cache
-osh db restore                     # apply the latest to this branch's db
+osh db backup 'https://myserver.odoo.com?db=prod&format=zip' ./prod.zip
+osh db restore ./prod.zip --dry-run   # preview the restore
+osh db restore ./prod.zip             # apply it to this branch's db
 ```
 
 `osh db backup` fetches from anywhere — odoo.sh, a live server, an Odoo
-database manager URL, a file — into the cache; `osh db restore` only
-ever applies cached backups, detects the format, and shows a progress
-bar. Restoring into an existing database asks for confirmation first;
-`--force` is the explicit non-interactive overwrite. Give a frequent
+database manager URL, a file — into the cache and prints the path it
+saved (pass an explicit output path to choose the location);
+`osh db restore` takes that file, detects the format, and shows a
+progress bar. `osh db backups` lists the cache with each entry's path —
+pass it straight to `osh db restore`. The legacy selectors still work —
+no argument (the newest cached backup), `cache:<filename>`, a remote
+name, or a source URL — but print a deprecation warning naming the
+file-first command; existing cache files are left untouched. Restoring
+into an existing database asks for confirmation first — naming both
+the backup and the target — and `--force` is the explicit
+non-interactive replacement; `--dry-run` previews without asking or
+writing anything.
+
+A replacement never destroys the live database in place: the backup is
+restored into a staging database, then promoted — the old database is
+renamed to a reported `osh-recovery-*` name (kept, never dropped) inside
+the same transaction that installs the staging database under the target
+name. Stop Odoo and other connections to the target before restoring
+over it; an open session blocks the rename. If a promotion is
+interrupted, the staging and recovery names are logged — look for
+`osh-restore-*`/`osh-recovery-*` databases and matching filestore
+directories before retrying. Give a frequent
 source a short name and skip the URL:
 
 ```bash
 osh db remote add prod https://myserver.odoo.com/web/database/manager
-osh db restore prod
+osh db backup prod ./prod.zip
+osh db restore ./prod.zip
 ```
 
 ## Do the daily work

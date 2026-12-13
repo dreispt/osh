@@ -61,9 +61,9 @@ source repository's environment:
   resolve to the main repository's copy. Setup cost for a new worktree:
   zero.
 - **The branch is yours.** The worktree's own branch drives osh's
-  per-branch database naming, so `fix/portal-count` gets
-  `myproject-fix-portal-count` — parallel sessions never touch the
-  same database.
+  per-branch database naming, so `fix/portal-count` gets a generated
+  `myproject-fix--portal-count` name. Encoding `/` as `--` keeps it
+  distinct from the generated name for `fix-portal-count`.
 - **Uninitialized submodules just work.** A fresh worktree's submodule
   directories are empty; `osh` fills them in from the source checkout's
   copies, after the worktree's own addon dirs. No `git submodule update`
@@ -88,10 +88,10 @@ $ osh apps update      # fingerprints and updates only changed modules
 ```
 
 Both sessions drive the same environment — same Odoo code, same venv,
-same stack — but run against `myproject-fix-portal-count` and
-`myproject-fix-customer-dedup` respectively. A nonexistent branch
-database triggers the usual prompt, including the options to copy the
-last used one (fast linked filestore, or a full independent copy).
+same stack — but run against each worktree branch's own generated
+database (`myproject-fix--portal-count` for `fix/portal-count`).
+A nonexistent branch database triggers the usual prompt, including the options to copy
+the last used one (fast linked filestore, or a full independent copy).
 
 What's checkout-local vs. shared:
 

@@ -160,7 +160,7 @@ def test_restore_unknown_name_falls_through(in_project, patched_restore):
     cache_dir.mkdir(parents=True)
     cached = _write_cached_backup(cache_dir, "some.dump", "db://x")
 
-    result = CliRunner().invoke(restore, ["cache:1"])
+    result = CliRunner().invoke(restore, ["cache:some.dump"])
 
     assert result.exit_code == 0, result.output
     assert patched_restore["restore"] == [(cached, patched_restore["db_name"], False)]

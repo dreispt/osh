@@ -111,8 +111,8 @@ class TestVersionMenu:
         from osh.commands.init_cmd import _ask_version
 
         monkeypatch.setattr("click.prompt", lambda *a, **kw: "saas-19.4")
-        # 19.0, 18.0, 17.0, 16.0, master, Other… — the last row.
-        with menu_terminal(monkeypatch, b"\x1b[B" * 5 + b"\r"):
+        # Other version is the last row, regardless of the known series.
+        with menu_terminal(monkeypatch, b"\x1b[F\r"):
             assert _ask_version(None) == "saas-19.4"
 
     def test_without_a_menu_the_version_stays_free_text(self, monkeypatch):

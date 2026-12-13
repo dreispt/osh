@@ -113,7 +113,7 @@ def parse_version_output(text):
 # first — a suggestion list, not a validity gate ("master", saas and older
 # versions stay reachable via "Other…"). Keep in sync with the venv
 # plugin's ``ODOO_PYTHON_VERSIONS`` when a new Odoo release lands.
-KNOWN_ODOO_SERIES = ("19.0", "18.0", "17.0", "16.0")
+KNOWN_ODOO_SERIES = ("20.0", "19.0", "18.0", "17.0", "16.0")
 
 _REF_VERSION = re.compile(r"saas-\d+\.\d+|\d+\.\d+")
 

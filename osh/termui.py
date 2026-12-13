@@ -124,18 +124,20 @@ def human_duration(seconds):
 
 
 @contextlib.contextmanager
-def stdin_progress(stream, path, label):
+def stdin_progress(stream, path, label, *, total=None):
     """Show a progress bar while a child process consumes *stream* on stdin.
 
     The child's stdin shares *stream*'s file offset, so polling ``tell()``
     reports how much of the file at *path* has been read — no data is
     copied through Python. ``click.progressbar`` stays hidden when stderr
-    is not a TTY.
+    is not a TTY. *total* overrides the byte count shown — e.g. a stream
+    holding decompressed data whose size differs from *path*'s.
     """
-    try:
-        total = path.stat().st_size
-    except OSError:
-        total = 0
+    if total is None:
+        try:
+            total = path.stat().st_size
+        except OSError:
+            total = 0
     if not total:
         yield
         return

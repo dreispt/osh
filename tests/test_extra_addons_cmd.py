@@ -69,7 +69,7 @@ def test_extra_addons_is_an_init_subgroup():
 
 
 def test_init_group_accepts_plugin_subcommands(monkeypatch):
-    """Plugin ``group_commands`` entries attach under ``osh init``."""
+    """Plugin init subcommands also appear under the environment group."""
 
     @click.command(name="audit")
     def plugin_audit():
@@ -91,6 +91,10 @@ def test_init_group_accepts_plugin_subcommands(monkeypatch):
     result = CliRunner().invoke(cli.main, ["init", "--help"])
     assert result.exit_code == 0
     assert "audit" in result.output
+
+    result = CliRunner().invoke(cli.main, ["env", "init", "audit"])
+    assert result.exit_code == 0, result.output
+    assert "plugin audit" in result.output
 
 
 def test_extra_addons_add_local_dir(in_project, tmp_path):

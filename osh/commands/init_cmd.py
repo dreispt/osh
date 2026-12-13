@@ -8,8 +8,7 @@ top (:func:`run_runtime_init`) and records it as the active runtime —
 
 Init is idempotent: re-running it re-applies setup, repairing or updating
 changed pieces (requirements, generated Compose stack, recorded version).
-A bare ``osh init`` in an already-initialised project reports the
-environment's status instead of re-running setup.
+Bare ``osh init`` shows an overview. Use ``osh init info`` for status.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ from __future__ import annotations
 import configparser
 import contextlib
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -32,6 +32,7 @@ from ..cli_utils import (
     merge_options,
     param_values,
     require_input,
+    show_overview,
 )
 from ..common import env_root, find_enclosing_project, find_nested_projects
 from ..config import (
@@ -81,9 +82,9 @@ class Init(CommandHandler):
 
     Init is idempotent: re-running re-applies setup and repairs or updates
     what changed — a modified ``requirements.txt`` is reinstalled, the
-    generated Compose stack is regenerated for a new version — while a
-    bare ``osh init`` in an already-initialised project reports the
-    environment's status without changing anything.
+    generated Compose stack is regenerated for a new version. A bare
+    ``osh init`` shows a short command overview; use ``osh init info``
+    to inspect the resolved environment.
 
     Examples:
 
@@ -96,7 +97,8 @@ class Init(CommandHandler):
       osh init --ask                   # choose interactively, remember it
       osh init ./another-project
       osh init 19.0 --dry-run
-      osh init                         # report the project's status
+      osh init                         # show the command overview
+      osh init info                    # inspect the project's status
       osh init extra-addons --help     # manage extra addon directories
 
     Updating Odoo sources:
@@ -229,9 +231,6 @@ class Init(CommandHandler):
     def run(self):
         version, directory = _split_version_arg(self.version, self.directory)
         self.target = (directory or Path.cwd()).expanduser().resolve()
-        if self._is_status_run():
-            _status_report(self.ctx, self.target)
-            return
         self.pins = parse_source_pins(self.refs, self.dates)
         if self.fingerprint and (self.update_sources or self.pins):
             raise click.ClickException(
@@ -262,6 +261,7 @@ class Init(CommandHandler):
                     "environment inputs (e.g. requirements.txt)."
                 )
             return
+        runtime_ready = False
         runtime_name = None
         with _rollback_new_osh_dir(self.target):
             # Resolve every input — prompts included — before any write:
@@ -288,40 +288,31 @@ class Init(CommandHandler):
                 runtime_name=runtime_name,
             )
             if runtime_name:
-                self._init_runtime(runtime_name, version=version, edition=edition)
+                runtime_ready = (
+                    self._init_runtime(runtime_name, version=version, edition=edition)
+                    is not False
+                )
         if self.dry_run:
             echo.info(f"Dry run for project directory at {self.target}")
         else:
             echo.success(f"Initialised project directory at {self.target}")
-            if not runtime_name:
-                echo.friendly("Next steps:")
-                echo.friendly(
-                    "  osh init <runtime>       # e.g. 'osh init venv' or 'osh init docker'"
-                )
-
-    def _is_status_run(self):
-        """Whether this invocation reports status instead of setting up.
-
-        Bare ``osh init`` — no VERSION/DIRECTORY, no runtime subcommand
-        and no setup options — inside an already-initialised project is a status
-        query, not a re-init. ``--dry-run`` and ``--yes`` are setup
-        modifiers, so they never trigger status on their own.
-        """
-        return (
-            (env_root(self.target) / ".osh").is_dir()
-            and self.version is None
-            and self.directory is None
-            and self.runtime_name is None
-            and self.edition is None
-            and not self.ask
-            and not self.save
-            and self.dev
-            and not self.dry_run
-            and not self.fingerprint
-            and not self.update_sources
-            and not self.refs
-            and not self.dates
-        )
+            if not self.fingerprint:
+                command = ["osh"]
+                if self.target != Path.cwd():
+                    command += ["-C", str(self.target)]
+                if runtime_ready:
+                    echo.info(
+                        f'Start Odoo with: {shlex.join([*command, "odoo"])}',
+                        err=True,
+                    )
+                elif not runtime_name:
+                    echo.info(
+                        "Set up the runtime with: "
+                        + shlex.join(
+                            [*command, "init", *init_setup_example(version).split()]
+                        ),
+                        err=True,
+                    )
 
     def _resolve_runtime_name(self):
         """Resolve which runtime to set up: subcommand, prompt, or default.
@@ -373,7 +364,7 @@ class Init(CommandHandler):
                 f"No runtime named '{name}' is available. "
                 f"Available runtimes: {available}."
             )
-        run_runtime_init(
+        result = run_runtime_init(
             self.ctx,
             runtime_cls(),
             self.target,
@@ -387,6 +378,7 @@ class Init(CommandHandler):
         )
         if not self.dry_run:
             save_user_preference("runtime", name, section="init")
+        return result
 
 
 class RuntimeInitCommand(ExtensibleCommand):
@@ -468,30 +460,33 @@ def _runtime_init_help(name):
     return f"{text}\n\n{help_text}" if help_text else text
 
 
-init = handler_command_group("init", Init, group_cls=RuntimeInitGroup)
+def _show_init_overview(ctx):
+    show_overview(
+        ctx,
+        "osh init",
+        "Set up an Odoo project or inspect its environment.",
+        [
+            (init_setup_example(), "Set up a project and runtime."),
+            ("info", "Inspect the current project and runtime."),
+        ],
+        related=[("osh stop --list", "See what the runtime would stop.")],
+    )
+
+
+def init_setup_example(version=KNOWN_ODOO_SERIES[0]):
+    """Return setup arguments for a registered runtime without loading it."""
+    runtimes = runtime_meta()
+    for name in ("venv", "docker", "host"):
+        if name in runtimes and name not in init.commands:
+            return f"{name} {version}"
+    return version
+
+
+init = handler_command_group(
+    "init", Init, group_cls=RuntimeInitGroup, overview=_show_init_overview
+)
 init.add_command(extra_addons)
 init.add_command(info)
-
-
-def _status_report(ctx, target):
-    """Print the environment status of the initialised project *target*."""
-    version = get_project_config(target, "init", "version") or "<unknown>"
-    edition = (get_project_config(target, "init", "edition") or "ce").lower()
-    echo.info(f"Project: {target}")
-    echo.info(f"Odoo {version} — {_EDITION_NAMES.get(edition, edition)} edition")
-    name = get_active_runtime_name(target) or "host"
-    if name == "host":
-        echo.info("Active runtime: host — commands run on the host.")
-    else:
-        echo.info(f"Active runtime: {name}")
-    runtime_cls = get_runtime_class(name)
-    if runtime_cls is None:
-        echo.warning(f"Runtime '{name}' is not available — is its plugin enabled?")
-    else:
-        runtime_cls().status(ctx, target)
-    available = ", ".join(sorted(runtime_meta()))
-    echo.info(f"Runtimes: {available}")
-    echo.info("Run 'osh init <runtime>' to set up or switch runtimes.")
 
 
 def _confirm_source_discard(name, checkout):

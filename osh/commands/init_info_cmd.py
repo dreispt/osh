@@ -22,7 +22,7 @@ from ..common import (
 )
 from ..config import get_docker_config_path, get_project_config_path
 from ..db import (
-    db_exists,
+    database_exists,
     get_active_runtime_name,
     get_last_db,
     get_project_config,
@@ -92,7 +92,10 @@ def _env_facts(ctx, base):
         "edition": get_project_config(base, "init", "edition") or "ce",
         "branch": resolve_branch(base, None),
         "database": db_name,
-        "database_exists": db_exists(base, db_name, ctx=ctx),
+        # Read-only probe: dry_run keeps a stopped runtime from being
+        # started just to answer "does the database exist" — None means
+        # unknown, never a guessed False.
+        "database_exists": database_exists(base, db_name, ctx=ctx, dry_run=True),
         "last_database": get_last_db(base),
         "config_file": str(get_project_config_path(base)),
         "odoo_conf": str(get_osh_odoo_config_path(base)),

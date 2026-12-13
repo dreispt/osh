@@ -5,11 +5,11 @@ import re
 import shlex
 import shutil
 import tempfile
-import zipfile
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .... import echo
+from ....backup_archive import write_odoo_zip
 from ....backup_sources import BackupSource, SourceError, now_stamp, safe_name
 from ....common import run_shell_pipeline, run_subprocess
 
@@ -187,7 +187,7 @@ Use --ssh-key to authenticate with a specific private key.
             filestore_dir.mkdir()
             self._download_filestore(filestore_dir)
 
-            self._create_zip(output, dump_sql, filestore_dir)
+            write_odoo_zip(output, dump_sql, filestore=filestore_dir)
 
     def _gunzip(self, source, target):
         try:
@@ -207,14 +207,6 @@ Use --ssh-key to authenticate with a specific private key.
             error_msg="Failed to download/extract filestore",
             not_found_msg="Could not locate `ssh` or `tar`.",
         )
-
-    def _create_zip(self, output, dump_sql, filestore_dir):
-        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.write(dump_sql, "dump.sql")
-            for path in filestore_dir.rglob("*"):
-                if path.is_file():
-                    arcname = "filestore/" + path.relative_to(filestore_dir).as_posix()
-                    zf.write(path, arcname)
 
     def _scp(self, remote_path, output):
         scp_args = ["scp", *self._ssh_args(), remote_path, str(output)]

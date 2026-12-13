@@ -254,7 +254,27 @@ def handler_command(name, cls, *, hidden=None):
     )
 
 
-def handler_group(name, cls):
+def show_overview(ctx, path, intro, entries, *, related=()):
+    """Show selected commands without resolving their implementations."""
+    formatter = ctx.make_formatter()
+    formatter.write_text(intro)
+    rows = []
+    for args, description in entries:
+        command = ctx.command.get_command(ctx, args.split()[0])
+        if (command is not None and not command.hidden) or (
+            command is None and isinstance(ctx.command, DefaultCommandGroup)
+        ):
+            rows.append((f"{path} {args}", description))
+    rows.extend(related)
+    if rows:
+        with formatter.section("Common commands"):
+            formatter.write_dl(rows)
+    formatter.write_paragraph()
+    formatter.write_text(f"Run {path} --help for all commands and options.")
+    click.echo(formatter.getvalue().rstrip())
+
+
+def handler_group(name, cls, *, overview=None):
     """Build the ``click.Group`` exposing handler *cls*'s subcommand methods.
 
     The class docstring is the group's help body. Each ``@subcommand``
@@ -265,10 +285,23 @@ def handler_group(name, cls):
     command names dispatching to the same method; each alias inherits
     the marker's attrs (``hidden`` included) unless the alias's own
     attrs override them — see :func:`osh.handlers._alias_specs`.
+
+    *overview*, when given, is a ``ctx`` callback printed instead of help
+    when the group is invoked with no subcommand.
     """
     from .handlers import _alias_specs, _subcommand_methods
 
     group = NaturalOrderGroup(name=name, help=inspect.getdoc(cls))
+    if overview is not None:
+        group.invoke_without_command = True
+        group.no_args_is_help = False
+
+        @click.pass_context
+        def callback(ctx):
+            if ctx.invoked_subcommand is None:
+                overview(ctx)
+
+        group.callback = callback
     for method, attrs in _subcommand_methods(cls).items():
         group.add_command(method_command(cls, method, attrs))
         for alias, alias_attrs in _alias_specs(attrs.get("aliases")).items():
@@ -277,14 +310,16 @@ def handler_group(name, cls):
     return group
 
 
-def handler_command_group(name, cls, *, group_cls=None):
+def handler_command_group(name, cls, *, group_cls=None, overview=None):
     """Build a ``DefaultCommandGroup`` running handler *cls* by default.
 
     *cls* is exposed as the group's default command — ``<name> [args]``
     behaves exactly like the plain handler command, while ``add_command``
     attaches subcommands/subgroups to the group (``osh init
     extra-addons``). *group_cls* overrides the group class for groups
-    resolving subcommands dynamically (e.g. runtime names).
+    resolving subcommands dynamically (e.g. runtime names). *overview*,
+    when given, is a ``ctx`` callback shown instead of the default
+    command when the group is invoked with no arguments at all.
     """
     command = handler_command(name, cls)
     context_settings = {
@@ -299,6 +334,8 @@ def handler_command_group(name, cls, *, group_cls=None):
         # The group callback also runs when a subcommand is dispatched —
         # the default command only runs when nothing else was invoked.
         if ctx.invoked_subcommand is None:
+            if overview is not None:
+                return overview(ctx)
             # ``ctx.invoke(command)`` fills defaults from the command's
             # static ``params`` — empty for handler commands — without
             # running ``parse_args``, so options contributed dynamically

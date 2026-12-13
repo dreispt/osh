@@ -5,6 +5,7 @@ shared helpers for running PostgreSQL CLI tools with credentials from `.odoorc`.
 """
 
 import fnmatch
+import hashlib
 import re
 import shlex
 import sys
@@ -23,21 +24,32 @@ from .common import (
     env_root,
     find_project_repos,
     git_current_branch,
+    merged_env,
+    run_subprocess,
 )
 from .termui import choose, file_progress, human_duration, stdin_progress
+
+_TEST_DB_SUFFIX = "_oshtest"
 
 
 def sanitize_db_name(name):
     """Return a sanitized database name or raise if one is not given."""
     if not name or not str(name).strip():
         raise click.ClickException("A database name is required.")
-    name = str(name).strip().lower()
-    name = re.sub(r"[^a-z0-9_.]+", "-", name)
-    name = name.strip("-")
+    name = _sanitize_db_name_chars(name)
     if name == "auto":
         # ``auto`` is rejected so legacy/hand-written configs can be told
         # apart from real database names when resolving.
         raise click.ClickException("'auto' is a reserved database name.")
+    return name
+
+
+def _sanitize_db_name_chars(name):
+    """Normalize *name* to a safe database-name shape, without validation."""
+    name = str(name).strip().lower()
+    if not re.fullmatch(r"[a-z0-9_.-]+", name):
+        name = re.sub(r"[^a-z0-9_.]+", "-", name)
+    name = name.strip("-")
     name = name.replace("..", "._")
     if name == ".":
         name = "._"
@@ -170,6 +182,30 @@ def resolve_runtime(base, default="host"):
     if runtime_cls is None:
         raise click.ClickException(f"Unknown runtime: {target}")
     return runtime_cls()
+
+
+def dump_database(ctx, base, db_name, output, *, dump_format="plain"):
+    """Write a checked pg_dump to a caller-owned path.
+
+    Use the active project runtime, or host libpq settings if *base* is
+    None. The caller is responsible for staging and publishing *output*.
+    """
+    if dump_format not in ("plain", "custom"):
+        raise ValueError(f"Unsupported pg_dump format: {dump_format}")
+    argv = ["pg_dump", "--no-owner", "--format", dump_format, "-d", db_name]
+    with open(output, "wb") as stream:
+        if base is None:
+            code, _, stderr = run_subprocess(
+                argv, env=merged_env(), stdout=stream, text=False
+            )
+        else:
+            code, _, stderr = run_in_runtime(ctx, base, argv, stdout=stream, text=False)
+    if code is None:
+        raise click.ClickException(
+            "Could not locate `pg_dump`. Is PostgreSQL installed?"
+        )
+    if code != 0:
+        raise click.ClickException(f"pg_dump failed: {decode_stderr(stderr)}")
 
 
 def run_in_runtime(
@@ -359,6 +395,46 @@ def copy_filestore(ctx, base, src_db, dst_db):
         echo.warning(f"could not copy filestore for '{dst_db}': {stderr}")
 
 
+def move_filestore(ctx, base, src, dst):
+    """Move the filestore *src* to *dst* inside the runtime.
+
+    Returns True when the move happened and False when *src* does not
+    exist — ``-e``/``-L`` together also match dangling symlinks, so an
+    orphaned filestore link still moves. *dst* is never overwritten: an
+    existing destination (file, directory or symlink) is an error, as is
+    any other failure. Nothing is ever deleted.
+    """
+    returncode, _, stderr = run_in_runtime(
+        ctx,
+        base,
+        [
+            "sh",
+            "-c",
+            'if [ ! -e "$1" ] && [ ! -L "$1" ]; then exit 10; fi; '
+            'if [ -e "$2" ] || [ -L "$2" ]; then exit 11; fi; '
+            'mv -- "$1" "$2"',
+            "sh",
+            src,
+            dst,
+        ],
+    )
+    if returncode is None:
+        raise click.ClickException(
+            f"Could not move filestore '{src}' to '{dst}': command not found"
+        )
+    if returncode == 10:
+        return False
+    if returncode == 11:
+        raise click.ClickException(
+            f"Cannot move filestore '{src}' to '{dst}': destination exists."
+        )
+    if returncode != 0:
+        raise click.ClickException(
+            f"Could not move filestore '{src}' to '{dst}': {stderr.strip()}"
+        )
+    return True
+
+
 def db_exists(base, db_name, ctx=None, *, dry_run=False):
     """Return True if the PostgreSQL database exists.
 
@@ -372,6 +448,69 @@ def db_exists(base, db_name, ctx=None, *, dry_run=False):
     # A failed connection means the database does not exist (or psql is
     # missing); in either case the database is not usable here.
     return returncode == 0
+
+
+def database_exists(base, db_name, ctx=None, *, dry_run=False):
+    """Return whether *db_name* exists: True, False, or None when unknown.
+
+    The check queries the PostgreSQL catalog from a maintenance database
+    (``postgres``, then ``template1``) — it answers whether the database
+    exists, separately from whether the current role may connect to it.
+    Only a clean ``t``/``f`` answer counts; connection failures, missing
+    tools and runtimes that cannot be probed without side effects report
+    ``None`` (unknown), never a guessed answer.
+    """
+    for maintenance in ("postgres", "template1"):
+        try:
+            returncode, stdout, _ = run_in_runtime(
+                ctx,
+                base,
+                [
+                    "psql",
+                    "-X",
+                    "-w",
+                    "-tA",
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "-v",
+                    f"database_name={db_name}",
+                    "-d",
+                    maintenance,
+                ],
+                input=(
+                    "SELECT EXISTS (SELECT FROM pg_catalog.pg_database "
+                    "WHERE datname::text = :'database_name');"
+                ),
+                dry_run=dry_run,
+            )
+        except click.ClickException:
+            # The runtime itself is unavailable (e.g. a stopped Docker
+            # stack in dry-run) — the probe could not run, which is
+            # "unknown", not "absent".
+            return None
+        if returncode == 0 and stdout.strip() in ("t", "f"):
+            return stdout.strip() == "t"
+    return None
+
+
+def require_database_status(base, db_name, ctx=None):
+    """Return True/False for *db_name*'s existence, failing closed.
+
+    Names over PostgreSQL's 63-byte identifier limit are rejected, and
+    an unreachable probe is an error: copy, drop and restore must never
+    treat "unknown" as "absent" and destroy a database they cannot see.
+    """
+    if len(str(db_name).encode("utf-8")) > 63:
+        raise click.ClickException(
+            f"Database name '{db_name}' exceeds PostgreSQL's 63-byte limit."
+        )
+    status = database_exists(base, db_name, ctx=ctx)
+    if status is None:
+        raise click.ClickException(
+            f"Could not determine whether database '{db_name}' exists; "
+            "check the PostgreSQL connection."
+        )
+    return status
 
 
 def drop_db(base, db_name, ctx=None):
@@ -392,7 +531,7 @@ def create_db(base, db_name, ctx=None):
         )
 
 
-def copy_db(base, from_db, to_db, ctx=None, *, filestore="link"):
+def copy_db(base, from_db, to_db, ctx=None, *, filestore="link", replace=True):
     """Copy *from_db* to *to_db*, replacing the target if it exists.
 
     ``CREATE DATABASE ... TEMPLATE`` — a fast filesystem-level clone — is
@@ -405,6 +544,10 @@ def copy_db(base, from_db, to_db, ctx=None, *, filestore="link"):
     ``"link"`` (default) symlinks it onto the source's so copied
     attachments resolve immediately; ``"copy"`` gives the target its own
     independent copy; ``"none"`` leaves it untouched.
+
+    *replace* gates the pre-copy ``dropdb``: callers that only verified
+    the target was absent pass ``False`` so a database appearing in the
+    meantime fails the copy instead of being silently destroyed.
     """
     if from_db == to_db:
         raise click.ClickException("Source and target database are the same.")
@@ -413,7 +556,8 @@ def copy_db(base, from_db, to_db, ctx=None, *, filestore="link"):
     fast_clone = maintenance is not None and _ensure_source_idle(
         base, maintenance, from_db, ctx=ctx
     )
-    drop_db(base, to_db, ctx=ctx)
+    if replace:
+        drop_db(base, to_db, ctx=ctx)
     if not fast_clone or not _template_copy(base, maintenance, from_db, to_db, ctx=ctx):
         _dump_restore_copy(base, from_db, to_db, ctx=ctx)
     if filestore == "link":
@@ -439,7 +583,7 @@ def list_db_names(base, ctx=None):
     returncode, stdout, _ = run_in_runtime(ctx, base, ["psql", "-l"])
     if returncode != 0:
         return []
-    prefix = f"{sanitize_db_name(env_root(base).name)}-" if base is not None else ""
+    prefix = project_db_prefix(base) if base is not None else ""
     return [
         name for name in _list_db_names(stdout) if not prefix or name.startswith(prefix)
     ]
@@ -471,9 +615,17 @@ def _list_db_names(output):
     return [line.split("|", 1)[0].strip() for line in lines[sep + 1 :] if "|" in line]
 
 
-def _maintenance_db(base, ctx=None):
-    """Return a database name usable for maintenance queries, or None."""
+def _maintenance_db(base, ctx=None, *, exclude=()):
+    """Return a database name usable for maintenance queries, or None.
+
+    *exclude* names are skipped — a maintenance connection must never be
+    one of the databases a caller is about to rename, since an open
+    session blocks ``ALTER DATABASE ... RENAME``.
+    """
+    excluded = set(exclude)
     for name in ("postgres", "template1"):
+        if name in excluded:
+            continue
         returncode, _, _ = psql(base, name, "SELECT 1", ctx=ctx)
         if returncode == 0:
             return name
@@ -778,6 +930,9 @@ def _prompt_for_missing_db(base, branch, db_name, last_db, ctx=None):
             db_name,
             ctx=ctx,
             filestore="copy" if choice == "f" else "link",
+            # The target was probed absent moments ago — a database that
+            # appears since must fail the copy, never be dropped.
+            replace=False,
         )
         set_last_db(base, db_name)
         return "copy", db_name
@@ -872,9 +1027,26 @@ def _find_db_entry(cfg, branch):
     return None
 
 
+def project_db_prefix(base):
+    """Return the ``<project>-`` prefix shared by generated database names.
+
+    ``osh db list`` filters on this prefix and generated names start with
+    it, so a very long project name keeps a stable truncated prefix.
+    Hashed names keep only a 38-character stem before the
+    ``_osh_<digest><suffix>`` marker (up to 25 bytes for ``_oshtest``
+    test names), so the slug is shortened past 37 chars — prefix plus
+    dash then never exceeds the 38 characters that always survive —
+    and ``db list`` still finds every generated name.
+    """
+    slug = _sanitize_db_name_chars(env_root(base).name)
+    if len(slug) > 37:
+        slug = slug[:32]
+    return f"{slug}-"
+
+
 def _branch_db_name(base, branch):
     """Return the auto-generated database name for a git branch."""
-    return sanitize_db_name(f"{env_root(base).name}-{branch}")
+    return _generated_db_name(base, branch)
 
 
 def resolve_test_db_name(base, current_db, test_db):
@@ -882,7 +1054,7 @@ def resolve_test_db_name(base, current_db, test_db):
 
     If *test_db* is provided, it wins. If *current_db* is True, the current
     branch's configured database is used. Otherwise the default
-    ``<project>-<branch>-test`` name is returned.
+    ``<project>-<branch>_oshtest`` name is returned.
     """
     if test_db:
         return sanitize_db_name(test_db)
@@ -891,7 +1063,51 @@ def resolve_test_db_name(base, current_db, test_db):
         if current:
             return current
     branch = resolve_branch(base, None)
-    return sanitize_db_name(f"{env_root(base).name}-{branch}-test")
+    return _generated_db_name(base, branch, suffix=_TEST_DB_SUFFIX)
+
+
+def _generated_db_name(base, branch, suffix=""):
+    """Return the deterministic generated database name for *branch*.
+
+    Simple ``<project>-<branch>`` names are preserved verbatim, and a
+    ``/`` encodes as a readable ``--``: ``fix/portal-count`` becomes
+    ``<project>-fix--portal-count``, still distinct from the plain
+    ``fix-portal-count`` branch's name. A literal ``--`` in the branch,
+    or a slash adjacent to a hyphen that would produce ``---``, cannot
+    be told apart from that encoding. Like names needing other
+    sanitizing, names over PostgreSQL's 63-byte limit, and names
+    containing the ``_osh_`` digest delimiter, they get a deterministic
+    ``_osh_<sha256[:12]>`` suffix so distinct branches can never
+    silently share a database. The ``--`` form only disambiguates
+    *generated* names; explicit ``osh db set`` mappings are verbatim.
+
+    A plain branch whose readable name would end in ``_oshtest``
+    (``main_oshtest``) is hashed too: that suffix is reserved for the
+    *test* database of the matching branch (``main`` ->
+    ``<project>-main_oshtest``), so a generated name can never be
+    mistaken for — or dropped as — a sibling's test database. Legacy
+    ``-test``-suffixed databases are left alone; reattach an existing
+    database by mapping the branch to its actual name.
+    """
+    project = env_root(base).name
+    encoded_branch = branch.replace("/", "--")
+    raw = f"{project}-{encoded_branch}{suffix}"
+    candidate = project_db_prefix(base) + _sanitize_db_name_chars(
+        f"{encoded_branch}{suffix}"
+    )
+    if (
+        candidate == raw
+        and "--" not in branch
+        and "---" not in encoded_branch
+        and len(candidate) <= 63
+        and "_osh_" not in candidate
+        and (suffix or not candidate.endswith(_TEST_DB_SUFFIX))
+    ):
+        return candidate
+    digest = hashlib.sha256(f"{project}\0{branch}\0{suffix}".encode()).hexdigest()[:12]
+    marker = f"_osh_{digest}{suffix}"
+    stem = candidate.removesuffix(suffix)
+    return f"{stem[: 63 - len(marker)]}{marker}"
 
 
 def get_database_version(base, db_name, ctx=None):

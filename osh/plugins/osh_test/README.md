@@ -21,15 +21,17 @@ modules that failed to install in the same pass.
 osh test my_module            # test one module
 osh test mod_a mod_b          # several modules
 osh test --all                # all project modules
-osh test --dropdb my_module   # recreate the test database first
+osh test --db my_test_db --dropdb my_module  # recreate this test database
 osh test --current-db         # test on the branch database instead
 osh test --tags /mod:Cls.m    # Odoo test tags
 osh test --http               # keep the HTTP server running during tests
 ```
 
-By default tests run on a dedicated database named
-`<project>-<branch>-test`, so the branch database is never touched.
-`--dropdb` drops the test database first, then installs fresh.
+By default tests target a separate database named `<project>-<branch>_oshtest`.
+`--dropdb` recreates the test database first — a generated name alone
+is not proof of ownership, so dropping an _existing_ target requires an
+explicit `--db NAME`; a confirmed-absent target installs fresh without
+any drop, and an undeterminable one fails closed.
 `--no-stop-after-init` keeps the server running after the test pass.
 
 `osh test` runs on the project's active runtime (`osh init <name>`

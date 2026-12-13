@@ -296,6 +296,20 @@ def test_stop_list_json_without_listener(in_project, odoo_port):
     assert payload["port_holders"] == []
 
 
+def test_env_stop_preserves_preview_json_and_usage_errors(in_project, odoo_port):
+    """Lifecycle navigation does not change teardown preview or validation."""
+    runner = CliRunner()
+    canonical = runner.invoke(main, ["stop", "--list", "--json"])
+    alias = runner.invoke(main, ["env", "stop", "--list", "--json"])
+    assert canonical.exit_code == alias.exit_code == 0, alias.output
+    report = json.loads(alias.output)
+    assert report == json.loads(canonical.output)
+    assert report["port"] == odoo_port
+    invalid = runner.invoke(main, ["env", "stop", "--json"])
+    assert invalid.exit_code == 2, invalid.output
+    assert "--json requires --list" in invalid.output
+
+
 def test_stop_json_requires_list():
     """``--json`` without ``--list`` is a usage error."""
     result = CliRunner().invoke(main, ["stop", "--json"])

@@ -1,6 +1,7 @@
 """`osh db restore` command provided by the osh_backup plugin."""
 
 import traceback
+import uuid
 
 import click
 
@@ -11,9 +12,9 @@ from ...commands.odoo_cmd import odoo
 from ...common import find_project_root
 from ...db import (
     create_db,
-    db_exists,
-    drop_db,
+    database_exists,
     get_database_version,
+    require_database_status,
     resolve_db_name,
     resolve_runtime,
     sanitize_db_name,
@@ -32,22 +33,33 @@ from .remotes import newest_cache_for_remote, newest_cache_for_source
 # the parsed params plus ``base``, ``runtime``, ``dump_path`` and
 # ``db_name`` as ``run()`` fills them in.
 class DbRestore(CommandHandler):
-    """Restore a backup into the current branch's database and neutralize it.
+    """Restore a backup file into the current branch's database.
 
-    With no DUMP argument, the newest backup from the project cache is used.
-    Use `cache:<id>` to pick a specific entry shown by `osh db backups`.
-    DUMP may also be a remote name (see `osh db remote`) or a backup source
-    URL — the newest cached backup fetched from it is restored.
+    DUMP is the path to a backup file — the path `osh db backup` printed
+    or one listed under Path by `osh db backups`. For compatibility the
+    legacy cache selectors still work with a deprecation warning: no
+    argument, `cache:<filename>`, a cached basename, a remote name
+    (see `osh db remote`), or a backup source URL.
+
+    When the target database already exists, the backup is first restored
+    into a staging database (``osh-restore-<id>``) and then promoted: the
+    live database is renamed to ``osh-recovery-<id>`` — never dropped —
+    inside the same transaction that installs the staging database under
+    the target name. Stop Odoo and other client connections to the target
+    before promoting; an open session blocks the rename. If the restore
+    into staging fails, the live database is untouched. If promotion is
+    interrupted, the staging/recovery names are logged — inspect those
+    databases and filestore directories before retrying.
 
     PostgreSQL credentials are read from ``.osh/odoo.conf`` (or ``.odoorc``)
     for every spawned tool, so no process environment changes are needed.
 
-    The restore tool is chosen based on the backup extension:
+    The restore tool is chosen based on the backup format:
 
     \b
       .dump   -> pg_restore
       .sql    -> psql
-      .sql.gz -> gunzip -c | psql
+      .sql.gz -> psql (decompressed on the host first)
       .zip    -> unzip + psql + filestore copy
 
     Backup contents are streamed to the tool's standard input, so host file
@@ -57,6 +69,9 @@ class DbRestore(CommandHandler):
     For `.zip` backups, the filestore directory is copied into the configured
     Odoo `data_dir` under `filestore/<dbname>/`. If `data_dir` cannot be
     determined, `osh db restore` warns and continues without the filestore.
+    When replacing an existing database, the old filestore moves to the
+    recovery name's directory — it is archived, not shared with the
+    replacement.
 
     After the dump is restored, the database is neutralized. Odoo 16.0+ uses
     `odoo-bin neutralize -d <db>`; older versions get the bundled SQL
@@ -80,14 +95,10 @@ class DbRestore(CommandHandler):
     Examples:
 
     \b
-      osh db restore
-      osh db restore cache:1
-      osh db restore prod
-      osh db restore https://my.odoo.com/web?db=prod
-      osh db restore /path/to/backup.zip
-      osh db restore /path/to/backup.zip --db prod_restore
-      osh db restore /path/to/backup.sql.gz --force
-      osh db restore /path/to/backup.sql.gz --db prod_restore --force
+      osh db restore ./prod.zip
+      osh db restore ./prod.zip --db prod_restore
+      osh db restore ./prod.sql.gz --force
+      osh db restore ./prod.zip --dry-run
     """
 
     _cli_name = "db.restore"
@@ -100,6 +111,8 @@ class DbRestore(CommandHandler):
     neutralize_scripts = ()
     target_db = None
     dry_run = False
+    target_exists = False
+    backup_fmt = None
 
     @click.argument("dump", required=False)
     @click.option(
@@ -142,6 +155,9 @@ class DbRestore(CommandHandler):
         self.dump_path = self.resolve_dump_path()
         self.db_name = self.resolve_target_db()
         self.runtime = resolve_runtime(self.base)
+        # Validate the backup before any database is touched — an
+        # unreadable or incomplete archive must fail while nothing exists.
+        self.backup_fmt = restore_ops.backup_format(self.dump_path)
         if self.base is not None:
             check_run_diagnostics(self.base, self.runtime, self.ctx)
         if not self.no_neutralize:
@@ -149,14 +165,16 @@ class DbRestore(CommandHandler):
             self.neutralize_scripts = restore_ops.resolve_neutralize_scripts(
                 self.base, only=self.scripts, skip=self.skips
             )
-        self.prepare_target()
-        self.restore_dump()
-        if not self.no_neutralize:
-            self.neutralize()
+        self.target_exists = self.prepare_target()
+        if not self.dry_run and self.target_exists:
+            self._restore_with_promotion()
+        else:
+            self._restore_and_neutralize()
+        if self.dry_run:
+            return
         self.run_post_restore()
-        if not self.dry_run:
-            set_last_db(self.base, self.db_name)
-            self.report()
+        set_last_db(self.base, self.db_name)
+        self.report()
 
     def resolve_dump_path(self):
         """Resolve the DUMP argument to a local backup file path.
@@ -166,11 +184,12 @@ class DbRestore(CommandHandler):
         """
         if self.base is None:
             return restore_ops.resolve_backup_path(self.base, self.dump)
-        return (
-            newest_cache_for_remote(self.base, self.dump)
-            or newest_cache_for_source(self.base, self.dump)
-            or restore_ops.resolve_backup_path(self.base, self.dump)
-        )
+        cached = newest_cache_for_remote(
+            self.base, self.dump
+        ) or newest_cache_for_source(self.base, self.dump)
+        if cached is not None:
+            return restore_ops.warn_legacy_backup_selector(cached)
+        return restore_ops.resolve_backup_path(self.base, self.dump)
 
     def resolve_target_db(self):
         """Return the database name to restore into.
@@ -189,37 +208,104 @@ class DbRestore(CommandHandler):
             db_name = None
         if not db_name:
             raise click.ClickException("Could not resolve a target database name.")
+        if len(db_name.encode("utf-8")) > 63:
+            raise click.ClickException(
+                f"Database name '{db_name}' exceeds PostgreSQL's 63-byte limit."
+            )
         return db_name
 
     def prepare_target(self):
-        """Drop an existing target after confirmation or with ``--force``."""
-        if not db_exists(self.base, self.db_name, ctx=self.ctx, dry_run=self.dry_run):
-            return
+        """Check the target's existence; confirm replacement when needed.
+
+        Returns True when *db_name* already exists — a real run then
+        restores into a staging database and promotes it, never dropping
+        or overwriting the live database in place. In dry-run mode the
+        probe is side-effect free: it returns the tri-state catalog
+        answer (None when unreachable) and previews the staging swap
+        instead of asking for confirmation.
+        """
+        if self.dry_run:
+            exists = database_exists(
+                self.base, self.db_name, ctx=self.ctx, dry_run=True
+            )
+            if exists is True:
+                step = "restore and neutralize" if not self.no_neutralize else "restore"
+                echo.info(
+                    f"Would {step} in a staging database, then retain "
+                    f"'{self.db_name}' under an osh-recovery-* name.",
+                    err=True,
+                )
+            elif exists is None:
+                echo.info(
+                    f"Could not determine whether database '{self.db_name}' "
+                    "exists — a real run requires a reachable PostgreSQL",
+                    err=True,
+                )
+            return exists
+        exists = require_database_status(self.base, self.db_name, ctx=self.ctx)
+        if not exists:
+            return False
         confirm_or_force(
-            f"Replace existing database '{self.db_name}' with the backup?",
+            f"Replace existing database '{self.db_name}' with backup "
+            f"'{self.dump_path}'?",
             force=self.force,
             non_interactive_error=(
                 f"Database '{self.db_name}' already exists. "
                 "Use --force to overwrite."
             ),
         )
-        if self.dry_run:
-            echo.info(f"Would drop database '{self.db_name}'", err=True)
-        else:
-            drop_db(self.base, self.db_name, ctx=self.ctx)
+        return True
 
     def restore_dump(self):
         """Create the target database and stream the dump into it."""
-        if self.dry_run:
-            echo.info(f"Would create database '{self.db_name}'", err=True)
-            restore_ops.restore_dump(
-                self.base, self.dump_path, self.db_name, dry_run=True
-            )
-        else:
+        if not self.dry_run:
             create_db(self.base, self.db_name, ctx=self.ctx)
-            restore_ops.restore_dump(
-                self.base, self.dump_path, self.db_name, dry_run=False, ctx=self.ctx
+        elif self.target_exists is False:
+            # Only a confirmed-absent target is "would create" — an
+            # unreachable probe must not preview a certainty.
+            echo.info(f"Would create database '{self.db_name}'", err=True)
+        restore_ops.restore_dump(
+            self.base,
+            self.dump_path,
+            self.db_name,
+            dry_run=self.dry_run,
+            ctx=self.ctx,
+            fmt=self.backup_fmt,
+        )
+
+    def _restore_and_neutralize(self):
+        """Restore the dump, then neutralize unless ``--no-neutralize``."""
+        self.restore_dump()
+        if not self.no_neutralize:
+            self.neutralize()
+
+    def _restore_with_promotion(self):
+        """Restore into staging, then promote it over the existing target.
+
+        The live database is never dropped or written in place: the dump
+        and neutralization run against a fresh ``osh-restore-<id>``
+        database, and only after both succeed does the promotion rename
+        it into place — the old database becomes ``osh-recovery-<id>``.
+        A staging failure leaves the target untouched; staging artifacts
+        are kept for inspection rather than cleaned up automatically.
+        """
+        target = self.db_name
+        staging = f"osh-restore-{uuid.uuid4().hex}"
+        recovery = f"osh-recovery-{uuid.uuid4().hex}"
+        self.db_name = staging
+        try:
+            self._restore_and_neutralize()
+        except Exception:
+            echo.error(
+                f"Restore into staging database '{staging}' failed — "
+                f"'{target}' was not modified. Staging database '{staging}' "
+                "and its filestore were left in place for inspection.",
+                err=True,
             )
+            raise
+        finally:
+            self.db_name = target
+        restore_ops.promote_restore(self.base, target, staging, recovery, ctx=self.ctx)
 
     def neutralize(self):
         """Neutralize the restored database (Odoo command and/or SQL scripts).
@@ -230,10 +316,10 @@ class DbRestore(CommandHandler):
         ``odoo-bin neutralize`` failing on missing tables/columns.
         """
         if self.dry_run:
-            # The database does not exist in dry-run mode, so just preview
-            # the built-in neutralize command. The real method is decided
-            # after restore. Outside a project there is no local Odoo, so
-            # the SQL path is the only possibility — preview that instead.
+            # Preview only: the target may not exist and ``odoo
+            # neutralize`` would generate configs and could start the
+            # runtime — describe the choice a real run would make
+            # without invoking it or writing anything.
             if self.base is None:
                 echo.info(
                     "Would neutralize with the bundled SQL scripts "
@@ -241,7 +327,12 @@ class DbRestore(CommandHandler):
                     err=True,
                 )
             else:
-                self.odoo_neutralize(dry_run=True)
+                echo.info(
+                    "Would neutralize the restored database — "
+                    "`odoo neutralize` when the database and local Odoo "
+                    "versions match, otherwise the bundled SQL scripts",
+                    err=True,
+                )
             restore_ops.run_project_neutralize_scripts(
                 self.base,
                 self.db_name,
@@ -297,6 +388,9 @@ class DbRestore(CommandHandler):
             dry_run=dry_run,
             compose_file=None,
             no_db_filter=True,
+            # ``osh odoo`` execs Odoo by default; neutralization must wait
+            # for the command to finish so the restore can continue.
+            wait_for_exit=True,
             extra_args=("neutralize", "-d", self.db_name),
         )
 
@@ -345,7 +439,7 @@ class DbRestore(CommandHandler):
 class DbBackups(CommandHandler):
     """List cached backups in the project cache, newest first.
 
-    The ids shown can be passed to `osh db restore cache:<id>`.
+    The Path column shows the file to pass to `osh db restore PATH`.
     """
 
     _cli_name = "db.backups"

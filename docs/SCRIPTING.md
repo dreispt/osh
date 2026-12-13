@@ -12,6 +12,11 @@ interactively. This page documents the contract those callers rely on.
 | 2    | Usage error — bad flags, missing arguments, invalid input     |
 | 3    | Interactive input required — see `--no-input` below           |
 
+Bare `osh`, `osh init`, `osh db`, and `osh env` print short overviews and
+exit 0.
+Scripts must use explicit setup (for example, `osh init venv 20.0
+--yes`) or `osh init info --json` for status.
+
 Code 3 is only produced on the no-input path: when `--no-input` or
 `OSH_NO_INPUT` is set, a command that would prompt exits with 3 instead
 of blocking — **no default is substituted**. The error message names
@@ -37,14 +42,20 @@ stdout; diagnostics stay on stderr, so `osh ... --json 2>/dev/null`
 parses cleanly:
 
 - `osh db show --json` — branch → database resolution and existence
+  (`exists` is `null` when the database cannot be probed — e.g. the
+  runtime is down — never a guessed `false`)
 - `osh db list --json` — project databases (plus plugin extras such as
   dangling filestores)
 - `osh config show --json` — the project's `.osh/config.toml` sections
-- `osh db backups --json` — cached backups
+- `osh db backups --json` — cached backups; each entry's `path` is the
+  file to pass to `osh db restore`, while `id`/`filename` remain the
+  deprecated `cache:<filename>` restore reference
 - `osh db remote list --json` — named backup sources
-- `osh stop --list --json` — what `osh stop` would tear down
-- `osh init info [--json]` — the resolved environment (roots, runtime,
-  Odoo version/edition, database, config paths, interpreter) in one call
+- `osh stop --list --json` (`osh env stop --list --json`) — what
+  `osh stop` would tear down
+- `osh init info [--json]` (`osh env info --json`) — the resolved
+  environment (roots, runtime, Odoo version/edition, database, config
+  paths, interpreter) in one call
 - `osh init extra-addons list --json` — registered addon paths
 
 `osh -C DIR` (repeatable, like `git -C`) runs any command as if invoked

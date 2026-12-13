@@ -26,6 +26,7 @@ ODOO_PYTHON_VERSIONS = {
     "17.0": {"recommended": "3.10", "supported": ["3.10", "3.11", "3.12"]},
     "18.0": {"recommended": "3.12", "supported": ["3.10", "3.11", "3.12"]},
     "19.0": {"recommended": "3.12", "supported": ["3.12", "3.13", "3.14"]},
+    "20.0": {"recommended": "3.12", "supported": ["3.12", "3.13", "3.14"]},
     "master": {"recommended": "3.12", "supported": ["3.12", "3.13", "3.14"]},
 }
 

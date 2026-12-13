@@ -1,5 +1,6 @@
 """`osh db backup` command implementation."""
 
+import tempfile
 from pathlib import Path
 
 import click
@@ -9,7 +10,7 @@ from ...backup_sources import SourceError
 from ...common import find_project_root
 from ...db import resolve_db_name
 from ...handlers import CommandHandler
-from .cache import ensure_cache_dir, write_metadata
+from .cache import _metadata_path, get_cache_dir, write_metadata
 from .format_detect import detect_backup_format_by_content
 from .registry import get_backup_source_help, list_backup_schemes, parse_source
 from .remotes import resolve_remote_source
@@ -97,6 +98,7 @@ class DbGet(CommandHandler):
     ssh_key = None
     filestore = False
     dry_run = False
+    _backup_destination = None
 
     @classmethod
     def format_cli_help(cls, formatter):
@@ -154,9 +156,10 @@ class DbGet(CommandHandler):
             self.source = f"db://{resolve_db_name(self.base)}"
         self.parsed = self.parse()
         self.output_path = self.resolve_output_path()
-        self.fetch()
-        if self.base is not None and _is_in_cache(self.base, self.output_path):
-            self.output_path = self.record_metadata()
+        if self.dry_run:
+            self.fetch()
+        else:
+            self.save_backup()
         echo.info(str(self.output_path))
 
     def parse(self):
@@ -171,38 +174,116 @@ class DbGet(CommandHandler):
         )
 
     def resolve_output_path(self):
-        """Return the destination: explicit OUTPUT, the cache dir, or cwd."""
+        """Return the destination: explicit OUTPUT, the cache dir, or cwd.
+
+        Nothing is created here — directories and files appear only when
+        a real fetch publishes its result.
+        """
         if self.output:
-            candidate = Path(self.output).expanduser().resolve()
+            candidate = Path(self.output).expanduser().absolute()
+            candidate = candidate.parent.resolve() / candidate.name
             if self.output.endswith(("/", "\\")) or candidate.is_dir():
-                candidate.mkdir(parents=True, exist_ok=True)
-                return candidate / self.parsed.default_output_name()
+                return candidate.resolve() / self.parsed.default_output_name()
             return candidate
         if self.base is not None:
-            return ensure_cache_dir(self.base) / self.parsed.default_output_name()
+            return get_cache_dir(self.base) / self.parsed.default_output_name()
         return Path.cwd() / self.parsed.default_output_name()
 
     def fetch(self):
-        """Fetch the source to ``output_path``, cleaning up partial files.
+        """Fetch the source to ``output_path``.
 
-        A failed fetch must not leave a partial file in the cache — it
-        would otherwise be picked as the newest backup by `backup restore`.
+        Only a dry run announces the transfer — real fetches are staged
+        and published by ``save_backup``.
         """
         if self.dry_run:
             echo.info(f"Would download {self.source} to {self.output_path}", err=True)
-            self.parsed.fetch(self.output_path, dry_run=True)
-            return
-        self.output_path.parent.mkdir(parents=True, exist_ok=True)
+        self.parsed.fetch(self.output_path, dry_run=self.dry_run)
+
+    def save_backup(self):
+        """Stage the fetch to a temporary file and publish it atomically.
+
+        The completed backup is hard-linked into place without replacing
+        anything: an occupied destination — including one created by a
+        racing writer after the preflight check — is an error, and a
+        failed fetch removes only the temporary directory. When the
+        cached copy's metadata records a different final name, both the
+        backup and its sidecar are published; a sidecar failure keeps
+        the published backup and reports where it landed.
+        """
+        output = self.output_path
+        if output.exists() or output.is_symlink():
+            raise click.ClickException(
+                f"Backup destination already exists: {output}. "
+                "Choose a different path."
+            )
+        output.parent.mkdir(parents=True, exist_ok=True)
+        self._backup_destination = output.parent
+        final_result = output
         try:
-            self.parsed.fetch(self.output_path, dry_run=False)
-        except BaseException:
-            if self.base is not None and _is_in_cache(self.base, self.output_path):
-                self.output_path.unlink(missing_ok=True)
-            raise
+            with tempfile.TemporaryDirectory(
+                prefix=".osh-backup-", dir=output.parent
+            ) as tmp:
+                self.output_path = Path(tmp) / output.name
+                self.fetch()
+                if self.base is not None and output.is_relative_to(
+                    get_cache_dir(self.base)
+                ):
+                    self.output_path = self.record_metadata()
+                staged = self.output_path
+                final = output.with_name(staged.name)
+                sidecar = _metadata_path(staged)
+                has_sidecar = sidecar.is_file()
+                final_sidecar = _metadata_path(final)
+                if has_sidecar and (
+                    final_sidecar.exists() or final_sidecar.is_symlink()
+                ):
+                    raise click.ClickException(
+                        "Backup metadata already exists: "
+                        f"{final_sidecar}. Choose a different path."
+                    )
+                _publish_backup_file(staged, final)
+                final_result = final
+                if has_sidecar:
+                    try:
+                        _publish_backup_file(sidecar, final_sidecar)
+                    except click.ClickException as exc:
+                        raise click.ClickException(
+                            f"Backup saved to '{final}', but its "
+                            f"metadata could not be published: {exc}"
+                        ) from exc
+        finally:
+            self.output_path = final_result
+            self._backup_destination = None
 
     def record_metadata(self):
         """Normalize the cached filename and write metadata; return the path."""
-        return _record_cache_metadata(self.output_path, self.source, self.parsed)
+        path = self.output_path
+        detected = detect_backup_format_by_content(path)
+        original = self.parsed.original_format
+        explicit = getattr(self.parsed, "format_was_explicit", False)
+        requested = original if explicit else None
+        if explicit and detected and detected != original:
+            echo.info(
+                f"Detected backup format '{detected}' (requested '{requested}')",
+                err=True,
+            )
+        if detected:
+            final_path = path.with_suffix(f".{detected}")
+            if final_path != path:
+                path.rename(final_path)
+                path = final_path
+        write_metadata(
+            path,
+            source=self.source,
+            format=detected or original,
+            requested_format=requested,
+            published_path=(
+                self._backup_destination / path.name
+                if self._backup_destination is not None
+                else None
+            ),
+        )
+        return path
 
 
 class BackupGet(DbGet):
@@ -234,47 +315,23 @@ def _print_scheme_help(ctx, param, value):
     ctx.exit()
 
 
-def _record_cache_metadata(output_path, source, parsed):
-    """Normalize the cached filename to the detected format and write metadata.
+def _publish_backup_file(staged, destination):
+    """Publish *staged* at *destination* without replacing anything.
 
-    The detected content format is the source of truth, so the extension and
-    metadata never mislead `osh db restore` or directory listings (e.g. a
-    ``.sql`` file that is actually a compressed pg_dump). Returns the final
-    path after any extension fix-up.
+    A hard link is atomic and fails with ``FileExistsError`` when the
+    destination exists — including a dangling symlink or a file created
+    after the preflight check — so a racing writer is never overwritten.
+    Staging lives inside the destination directory, so both paths are on
+    the same filesystem.
     """
-    detected_format = detect_backup_format_by_content(output_path)
-    format_was_explicit = getattr(parsed, "format_was_explicit", False)
-    requested_format = parsed.original_format if format_was_explicit else None
-
-    if (
-        format_was_explicit
-        and detected_format
-        and detected_format != parsed.original_format
-    ):
-        echo.info(
-            f"Detected backup format '{detected_format}' (requested '{parsed.original_format}')",
-            err=True,
-        )
-
-    if detected_format:
-        final_path = output_path.with_suffix(f".{detected_format}")
-        if final_path != output_path:
-            output_path.rename(final_path)
-            output_path = final_path
-
-    write_metadata(
-        output_path,
-        source=source,
-        format=detected_format or parsed.original_format,
-        requested_format=requested_format,
-    )
-    return output_path
-
-
-def _is_in_cache(base, path):
-    """Return True if *path* is inside the project's backup cache."""
     try:
-        path.relative_to(ensure_cache_dir(base))
-        return True
-    except ValueError:
-        return False
+        destination.hardlink_to(staged)
+    except FileExistsError as exc:
+        raise click.ClickException(
+            f"Backup destination already exists: {destination}. "
+            "Choose a different path."
+        ) from exc
+    except OSError as exc:
+        raise click.ClickException(
+            f"Could not publish backup file '{destination}': {exc}"
+        ) from exc

@@ -6,21 +6,66 @@ section collects the release notes for the next version as changes land on
 
 ## Unreleased
 
-### Changed
+### CLI discovery
 
-- `osh db restore` now asks before overwriting an existing database
-  instead of requiring `--force` outright, and `osh init --update-sources`
-  asks before discarding uncommitted changes in a managed source clone.
-  The interactive confirmation behavior is shared across the `--force`
-  database operations; non-interactive runs still need `--force`.
+- Bare `osh`, `osh init`, and `osh db` show short, read-only overviews.
+  Use `osh init info` to inspect the environment, or pass a runtime,
+  version, or setup option to initialize it.
+- `osh env` groups setup, inspection, and stop commands. The existing
+  `osh init`, `osh init info`, and `osh stop` paths still work.
 
-### Fixed
+### Odoo 20.0
 
-- `osh init --update-sources` repairs managed clones still using the
-  accidental legacy `~/.utils.cache/osh` source cache by migrating them to
-  the canonical `~/.cache/osh` cache, so they no longer keep resolving
-  stale branch tips. Source update output now shows each commit's
-  timestamp alongside its abbreviated SHA.
+- `osh init` now offers Odoo 20.0 and preselects it when no version is
+  detected or configured. The venv runtime recommends Python 3.12 and
+  supports 3.12–3.14. Odoo 20.0 needs PostgreSQL 16 or newer; the generated
+  Docker stack already uses 16.
+
+### Backups and restores
+
+- **Restore by file path.** Pass the path printed by `osh db backup` or
+  shown by `osh db backups` (the `path` field in JSON). Legacy selectors
+  still work but print a deprecation warning with the equivalent command.
+  `cache:<filename>` selects a specific file; numeric IDs are no longer
+  accepted. Files that can only be restored by path have `id: null` in JSON.
+- **Replace a database without dropping it first.** After confirmation,
+  Osh restores and neutralizes the backup in staging, then installs it
+  under the target name. The previous database and filestore are kept
+  under a reported `osh-recovery-*` name. Stop Odoo before the cutover.
+  Osh blocks concurrent cutovers and refuses to break linked filestore
+  copies. If the outcome is uncertain, inspect the reported databases and
+  filestores before clearing the lock.
+- **Catch restore errors early.** Osh checks the backup before creating a
+  database, rejects ZIPs without `dump.sql`, and stops on import or
+  decompression errors. `--dry-run` shows the plan without asking for
+  overwrite approval or starting the runtime.
+- **Don't overwrite backups.** `osh db backup` publishes a file only after
+  the fetch succeeds. It never replaces an existing destination, even if
+  one appears mid-download. `--dry-run` creates no files or directories.
+
+### Database safety
+
+- `osh db copy`, `osh db drop`, and `osh db restore` refuse to proceed when
+  they can't verify whether the database exists. `osh db show` and
+  `osh init info` report unknown (`null` in JSON) without starting a
+  stopped runtime.
+- Generated names distinguish branches such as `feature/foo`
+  (`<project>-feature--foo`) and `feature-foo` (`<project>-feature-foo`).
+  Ambiguous or overlong names get a deterministic hash. To keep using a
+  verified existing database, run `osh db set <name> --branch <branch>`.
+- Test databases now end in `_oshtest`; legacy `-test` databases aren't
+  renamed. `osh test --dropdb` requires `--db NAME` to drop an existing
+  database and refuses to drop anything it can't verify.
+
+### Confirmations and source updates
+
+- Destructive operations that use `--force` now ask for confirmation in a
+  terminal. That includes replacing a database and discarding uncommitted
+  changes in a managed source clone. Non-interactive runs still need
+  `--force` to authorize those actions.
+- `osh init --update-sources` moves managed clones off the legacy
+  `~/.utils.cache/osh` cache to `~/.cache/osh`, so they see current branch
+  tips. The output now shows each commit's timestamp alongside its SHA.
 
 ## 2.1.1 — 2026-11-21
 

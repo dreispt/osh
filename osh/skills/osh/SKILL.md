@@ -29,6 +29,10 @@ assuming a command exists or guessing its flags:
 - `osh <command> <subcommand> --help` — options for a subcommand
 - `osh skill` — prints the current version of this file; re-run it if
   the instructions here look stale
+- Bare `osh`, `osh init`, and `osh db` — short command overviews; use
+  explicit setup arguments to initialize a project.
+- `osh env` — lifecycle overview; use `osh env info` to inspect and
+  `osh env stop --list` to preview teardown.
 
 Commands that change something usually accept `--dry-run` to print the
 assembled action without performing it; `--verbose` shows the commands
@@ -69,7 +73,11 @@ and diagnose instead of guessing.
 ## Databases follow branches — give each branch its own copy
 
 - Each branch automatically maps to its own database named
-  `<project>-<branch>`; branches never share data unless you say so.
+  `<project>-<branch>` (`/` encodes as `--`, so `fix/portal-count`
+  becomes `<project>-fix--portal-count`); branches whose names would
+  still collide or overflow PostgreSQL's limit get a deterministic
+  `_osh_<hash>` suffix instead. Branches never share data unless you
+  say so.
 - To hand a branch a copy of existing data, switch to the branch first,
   then `osh db copy <source-db> --to-current` — or simply run `osh odoo`
   and pick `[c]` (fast, linked filestore) or `[f]` (full independent

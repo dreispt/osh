@@ -31,12 +31,8 @@
 #   osh odoo --stop-after-init      # creates my-project-19.0 (prompt: c)
 #   osh db uninstall web_responsive --yes   # needs osh-contrib
 #
-# A bare `osh init` asks which runtime to use only on the very first run
-# (the answer is remembered; `--ask` asks again) — once a project
-# is initialized it reports status instead. The tape opens on that
-# status report, then re-runs the venv init (idempotent — re-init skips
-# the pip reinstall when requirements are unchanged) and installs the
-# module on the existing database.
+# Use osh init info to inspect the project. The tape runs venv setup
+# first, then inspects the result and installs a module.
 
 Output docs/demo.gif
 
@@ -65,10 +61,10 @@ Sleep 1500ms
 Enter
 Sleep 3000ms
 
-Type "# A bare 'osh init' reports the project status"
+Type "# Inspect the resolved project environment"
 Enter
 Sleep 600ms
-Type "osh init"
+Type "osh init info"
 Enter
 Sleep 2500ms
 

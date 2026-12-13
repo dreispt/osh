@@ -354,7 +354,9 @@ def patched_restore(monkeypatch, in_project, pg_db):
     """Patch external dependencies used by `osh db restore` for isolated tests.
 
     The branch database is mapped to a unique name that is guaranteed not to
-    exist, so the real ``db_exists`` check drives the create path.
+    exist, so the real catalog probe drives the create path. Replacing an
+    existing target goes through staging + ``promote_restore``, which is
+    stubbed to record the names it was asked to swap.
     """
     from osh.commands.helpers import Diagnostics
     from osh.db import set_project_config
@@ -368,16 +370,19 @@ def patched_restore(monkeypatch, in_project, pg_db):
         "neutralize_scripts": [],
         "dropped": [],
         "created": [],
+        "promoted": [],
     }
     set_project_config(in_project, "db", "default", db_name)
 
     monkeypatch.setattr(
-        "osh.plugins.osh_backup.restore_cmd.drop_db",
-        lambda base, db, **kw: state["dropped"].append(db),
-    )
-    monkeypatch.setattr(
         "osh.plugins.osh_backup.restore_cmd.create_db",
         lambda base, db, **kw: state["created"].append(db),
+    )
+    monkeypatch.setattr(
+        "osh.plugins.osh_backup.restore_ops.promote_restore",
+        lambda base, target, staging, recovery, **kw: state["promoted"].append(
+            (target, staging, recovery)
+        ),
     )
     monkeypatch.setattr(
         "osh.plugins.osh_backup.restore_ops.restore_dump",
