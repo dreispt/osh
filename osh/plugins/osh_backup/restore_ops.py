@@ -342,7 +342,16 @@ def _decompressed_stream(path):
         yield tmp
 
 
-def promote_restore(base, target, staging, recovery, *, ctx=None):
+def promote_restore(
+    base,
+    target,
+    staging,
+    recovery,
+    *,
+    ctx=None,
+    allow_linked_filestore=False,
+    approved_filestore_links=(),
+):
     """Swap the restored *staging* database into place as *target*.
 
     The old target is renamed to *recovery* (never dropped) inside the
@@ -378,6 +387,15 @@ def promote_restore(base, target, staging, recovery, *, ctx=None):
     filestore = filestore_path(base, target)
     target_path = PurePosixPath(filestore) if filestore is not None else None
     with _promotion_lock(ctx, base, target_path):
+        if target_path is not None:
+            _check_linked_filestores(
+                ctx,
+                base,
+                target_path,
+                target_path.with_name(staging),
+                allow_linked_filestore=allow_linked_filestore,
+                approved_filestore_links=approved_filestore_links,
+            )
         _promote_locked(ctx, base, maintenance, target, staging, recovery, target_path)
 
 
@@ -413,7 +431,6 @@ def _promotion_lock(ctx, base, target_path):
         )
     echo.info(f"Restore cutover lock: {lock}", err=True)
     try:
-        _check_linked_filestores(ctx, base, target_path)
         yield
     except _PromotionNeedsInspection:
         raise
@@ -437,36 +454,62 @@ def _release_promotion_lock(ctx, base, lock):
         )
 
 
-def _check_linked_filestores(ctx, base, target):
-    """Refuse to rotate a filestore named by a sibling symlink."""
-    script = (
-        'if [ ! -e "$1" ] && [ ! -L "$1" ]; then exit 0; fi; '
-        '[ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ] || exit 12; '
-        'cd -P "$1" || exit 12; root=$(pwd -P) || exit 12; '
-        "for link in ./* ./.[!.]* ./..?*; do "
-        '[ -L "$link" ] && [ "${link#./}" != "$2" ] || continue; '
-        'dest=$(readlink -- "$link") || exit 12; '
-        'while [ "${dest%/}" != "$dest" ]; do dest=${dest%/}; done; '
-        'case "$dest" in /*) ;; *) dest="$root/$dest";; esac; '
-        '[ "${dest##*/}" = "$2" ] || continue; '
-        "parent=${dest%/*}; "
-        'dir=$(cd -P "${parent:-/}" 2>/dev/null && pwd -P) || continue; '
-        'if [ "$dir" = "$root" ]; then printf "%s\\n" "${link#./}"; exit 11; fi; '
-        "done; exit 0"
+def linked_restore_filestores(base, target, *, ctx=None):
+    """Return incoming filestore link names before restore."""
+    path = filestore_path(base, target)
+    return db.find_filestore_links(ctx, base, path) if path is not None else ()
+
+
+def linked_filestore_refusal(target, links):
+    names = ", ".join(map(repr, links))
+    return (
+        f"Cannot replace '{target}': linked filestores: {names}. "
+        "Use --allow-linked-filestore to let them use the restored files, "
+        "restore to a different database, or make the linked copies independent."
     )
-    status, stdout, stderr = db.run_in_runtime(
-        ctx, base, ["sh", "-c", script, "sh", str(target.parent), target.name]
+
+
+def linked_filestore_warning(target, links):
+    names = ", ".join(map(repr, links))
+    return (
+        f"Linked filestores for '{target}': {names}. "
+        "They will use the restored filestore; attachments absent from the backup "
+        "may no longer be available to the linked databases."
     )
-    if status == 11:
+
+
+def _check_linked_filestores(
+    ctx,
+    base,
+    target,
+    replacement,
+    *,
+    allow_linked_filestore,
+    approved_filestore_links,
+):
+    """Require approval and a replacement directory for incoming links."""
+    links = db.find_filestore_links(ctx, base, target)
+    if not links:
+        return
+    if not allow_linked_filestore and not set(links).issubset(approved_filestore_links):
+        raise click.ClickException(linked_filestore_refusal(target.name, links))
+    status, _, stderr = db.run_in_runtime(
+        ctx,
+        base,
+        ["sh", "-c", '[ -d "$1" ] && [ ! -L "$1" ]', "sh", str(replacement)],
+    )
+    if status == 1:
+        names = ", ".join(map(repr, links))
         raise click.ClickException(
-            f"Cannot promote '{target.name}': filestore '{stdout.rstrip()}' "
-            "links to it. Restore to a different database or make linked "
-            "copies independent first."
+            f"Cannot promote '{target.name}': linked filestores: {names}, "
+            "but staging has no replacement filestore directory."
         )
     if status != 0:
         raise click.ClickException(
-            f"Could not inspect filestore links for '{target.name}': {stderr}"
+            f"Could not inspect replacement filestore '{replacement}': {stderr}"
         )
+    if allow_linked_filestore:
+        echo.warning(linked_filestore_warning(target.name, links), err=True)
 
 
 class _PromotionNeedsInspection(click.ClickException):

@@ -1,6 +1,7 @@
 # osh_backup — database backup fetch & restore
 
-Provides the `osh db` commands: `backup`, `restore`, `backups` and `remote`.
+Provides the `osh db` commands: `backup`, `restore`, `backups`,
+`restore-cleanup` and `remote`.
 
 All database work is runtime-agnostic: `pg_dump`/`pg_restore`/`psql` run
 through the active runtime's execution context (the same one `osh exec`
@@ -43,12 +44,29 @@ the live database is renamed to a reported `osh-recovery-*` name inside
 the same transaction (kept, never dropped). Filestore directories rotate
 with the rename; stop Odoo connections to the target before promoting.
 
-Osh locks the cutover in the runtime's data directory and refuses to
-promote if another database's filestore links to the target. Restore to
-a different name or make linked copies independent first. Do not copy,
-drop, or modify the target concurrently. If a cutover is interrupted or
-its outcome is uncertain, inspect the reported databases and filestores
-before removing the reported lock directory.
+If the restore into staging fails or is interrupted before promotion, osh
+tries to remove the staging database and filestore that run created —
+`--keep-staging` preserves them for inspection instead, and a failed
+cleanup reports the staging name without hiding the original error. Once
+promotion starts nothing is deleted automatically: an uncertain outcome
+keeps every artifact and reports the target, staging, and recovery names.
+Staging left behind by `--keep-staging` or a hard kill is removed
+interactively with `osh db restore-cleanup` (below).
+
+Osh locks the cutover in the runtime's data directory. If other
+filestores link to the target, interactive restores ask for approval
+before importing; non-interactive restores require
+`--allow-linked-filestore`. `--force` does not bypass this approval.
+Cutover requires a replacement filestore. The links stay in place and
+use the restored files, so attachments not in the backup may become
+unavailable. Stop Odoo for the target and linked databases, and do not
+copy, drop, or modify the target concurrently. If the target database is
+absent but other filestores still link to it, a ZIP restore to that name
+is refused even with `--allow-linked-filestore`.
+
+If a cutover is interrupted or its outcome is uncertain, inspect the
+reported databases and filestores before removing the reported lock
+directory.
 
 Afterwards every resolved `*.sql` script runs in sorted order, so a project
 can extend neutralization without patching osh. Scripts are merged from
@@ -59,6 +77,23 @@ script fixes reach every project immediately. `900_clear_assets.sql` drops
 the generated asset bundles the dump carries, whose filestore files are
 missing locally, so Odoo rebuilds the CSS/JS on the next page load. To
 override a bundled default, place a same-named script in either directory.
+
+## `osh db restore-cleanup [NAME]`
+
+Manages abandoned `osh-restore-*` staging left behind by `--keep-staging`
+or an interrupted restore. With no NAME it previews candidates —
+databases and filestore directories matching the generated staging format
+on the configured server and in the runtime data directory — read-only,
+without starting a stopped runtime. A match is a candidate, not proof the
+restore is abandoned.
+
+`osh db restore-cleanup NAME` interactively confirms (default no) removal
+of that exact staging database and its matching filestore. Before
+removing a candidate, stop any running restores and check that none is
+active, and reconcile an interrupted cutover — including its reported
+lock directory — first. Recovery names, the current branch database,
+incoming filestore links, and a present cutover lock are refused; there
+is no bulk or non-interactive deletion.
 
 ## `osh db backups`
 

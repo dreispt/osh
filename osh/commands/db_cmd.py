@@ -8,11 +8,14 @@ from .. import echo
 from ..cli_utils import confirm_or_force, emit_json, handler_group, show_overview
 from ..common import env_root, find_git_root, find_project_root, git_current_branch
 from ..db import (
+    PATH_PARENT_PROBE,
     _list_db_names,
     _psql_table_split,
     choose_db_name,
     copy_db,
     database_exists,
+    filestore_path,
+    find_filestore_links,
     project_db_prefix,
     require_database_status,
     resolve_branch,
@@ -65,8 +68,9 @@ class Db(CommandHandler):
     def show(self):
         """Show the database for the current branch.
 
-        Prints the current git branch, the resolved database name, and whether
-        the database already exists in PostgreSQL. This is a quick way to check
+        Prints the current git branch, the resolved database name, whether
+        the database already exists in PostgreSQL, and the filestore
+        location, type, and incoming links. This is a quick way to check
         what ``osh odoo`` would use before starting Odoo.
         """
         self.base = find_project_root()
@@ -81,12 +85,14 @@ class Db(CommandHandler):
         self.exists = database_exists(
             self.base, self.db_name, ctx=self.ctx, dry_run=True
         )
+        filestore = self._show_filestore_info()
         if self.as_json:
             emit_json(
                 {
                     "branch": self.branch,
                     "database": self.db_name,
                     "exists": self.exists,
+                    "filestore": filestore,
                 }
             )
             return
@@ -94,12 +100,55 @@ class Db(CommandHandler):
         echo.info(f"Database: {self.db_name}")
         exists_label = {True: "yes", False: "no", None: "unknown"}[self.exists]
         echo.info(f"Exists:   {exists_label}")
+        location = filestore["path"] or "unknown"
+        kind = filestore["type"] or "unknown"
+        target = filestore["target"]
+        if target is not None:
+            kind = f"{kind} -> {target}"
+        echo.info(f"Filestore: {location} ({kind})")
+        if filestore["linked_by"]:
+            links = ", ".join(map(repr, filestore["linked_by"]))
+            echo.info(f"Linked filestores for '{self.db_name}': {links}")
         if self.exists is False:
             echo.info(
                 "Copy an existing database with: "
                 "osh db copy <source-db> --to-current",
                 err=True,
             )
+
+    def _show_filestore_info(self):
+        info = {"path": None, "type": None, "target": None, "linked_by": None}
+        try:
+            path = filestore_path(self.base, self.db_name)
+            if path is None:
+                return info
+            info["path"] = path
+            # The path is in the runtime's filesystem, not necessarily the host's.
+            script = PATH_PARENT_PROBE + (
+                'path_parent_accessible "$1" || exit 12; '
+                'if [ -L "$1" ]; then printf "symlink\\n"; readlink -- "$1" || :; '
+                'elif [ -d "$1" ]; then echo directory; '
+                'elif [ -e "$1" ]; then echo other; '
+                "else echo missing; fi"
+            )
+            code, output, _ = run_in_runtime(
+                self.ctx, self.base, ["sh", "-c", script, "sh", path], dry_run=True
+            )
+        except click.ClickException:
+            return info
+        if code == 0:
+            kind, _, target = output.partition("\n")
+            if kind in ("symlink", "directory", "other", "missing"):
+                info["type"] = kind
+                if kind == "symlink":
+                    info["target"] = target.removesuffix("\n") or None
+                try:
+                    info["linked_by"] = list(
+                        find_filestore_links(self.ctx, self.base, path, dry_run=True)
+                    )
+                except click.ClickException:
+                    pass
+        return info
 
     def _show_without_project(self):
         """Report the git branch context when no Osh project is present.

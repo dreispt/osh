@@ -144,8 +144,25 @@ name. Stop Odoo and other connections to the target before restoring
 over it; an open session blocks the rename. If a promotion is
 interrupted, the staging and recovery names are logged — look for
 `osh-restore-*`/`osh-recovery-*` databases and matching filestore
-directories before retrying. Give a frequent
-source a short name and skip the URL:
+directories before retrying. If the restore into staging fails before
+promotion, osh tries to remove the staging database and filestore it
+created; `--keep-staging` preserves them for inspection, and
+`osh db restore-cleanup NAME` removes abandoned staging after an
+interactive confirmation.
+
+If other databases link to the target filestore, an interactive restore
+asks for approval before importing. Non-interactive restores need
+`--allow-linked-filestore`. The links stay in place and use the
+restored attachment files. The backup must supply a replacement
+filestore; attachments missing from it may no longer be available to
+linked databases. Stop Odoo for the linked databases as well as the
+target before cutover. `--force` does not bypass this approval.
+
+If the target database is absent but other filestores still link to it,
+restore the ZIP to a different database or make the linked copies
+independent first.
+
+Give a frequent source a short name and skip the URL:
 
 ```bash
 osh db remote add prod https://myserver.odoo.com/web/database/manager

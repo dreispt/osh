@@ -3,6 +3,7 @@ description = "Download, cache and restore Odoo database backups. Deprecated: us
 [group_commands.db]
 backup = "Download or dump a backup source (default: the current database)."
 restore = "Restore a backup and neutralize it."
+restore-cleanup = "Preview or remove abandoned restore staging artifacts."
 backups = "List cached backups."
 remote = { group = true, help = "Manage named backup sources." }
 
