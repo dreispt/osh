@@ -7,6 +7,8 @@
 
 - A preview must not ask permission to overwrite, change the database or filestore, or start stopped runtime services. Show the resolved backup and target. Report an unavailable target probe as unknown, not absent.
 - A maintenance connection determines whether a PostgreSQL database exists, separately from whether the current role can connect to that database. Unknown is `null` in informational JSON. Copy, drop, and restore fail closed on unknown, even with `--force`. A copy approved only as a new database must not drop a target that appears later.
+- `osh db show` reports the resolved database's filestore path as seen by the runtime, independently of PostgreSQL availability. Its in-project JSON adds `filestore` with `path`, `type`, and `target`. The type is `directory`, `symlink` (even when dangling), `missing`, `other`, or `null` when the probe cannot answer. The target is the link's stored value, not a host-resolved path, or `null` when unavailable or not a symlink. A stopped runtime is not started to inspect its filestore. Outside a project the output is unchanged.
+- In a project, `osh db show` displays `Linked filestores for '<db>': ...` when sibling filestore symlinks directly name its filestore, including links to a missing target. Detection matches restore's runtime-local link check. JSON exposes sorted sibling entry names in `filestore.linked_by`: an empty list if none, or `null` if the runtime cannot answer. The existing outgoing symlink `target` remains separate. Outside a project the output is unchanged.
 - `cache:<filename>` selects a specific entry in the project's backup cache. Reordering, limiting, or adding entries never changes a reference. Reject old numeric references with instructions to list backups again instead of silently choosing a backup. A relative file path with a directory component is an explicit path, not a cache basename.
 - Preserve simple generated project/branch names. Lossy or overlong names get a deterministic hash suffix and fit PostgreSQL's 63-byte limit. Reserve the generated suffix delimiter to avoid collisions with literal branches. Keep explicit mappings unchanged. Document how to reattach an existing database rather than guessing its owner or automatically renaming it.
 - Restore preflights the file/format and requires `dump.sql` in a ZIP. Imports stop on SQL errors and report decompression failures. Restore and neutralize into a staging database and separate filestore when replacing an existing database. Only promote after both steps succeed. Rename the original database and filestore to a reported recovery name rather than deleting them. Refuse promotion if PostgreSQL cannot rename either database; preserve recovery assets and give actionable names if promotion is interrupted or cannot be rolled back.
@@ -31,3 +33,86 @@
 - [x] Cover the user-visible regressions with isolated fixture tests.
 - [x] Implement target probing, stable selectors, and generated-name disambiguation.
 - [x] Stage replacement restores and document cutover and recovery behavior.
+
+## Shared Filestore Restore
+
+**Date:** 2026-12-16
+
+This supersedes the unconditional refusal for shared filestores. Sharing is a
+supported way to save disk space.
+
+- Without `--allow-linked-filestore`, an existing target with incoming links
+  fails before confirmation or import. `--force` does not override this check.
+- Check again under the cutover lock before moving any files.
+- With `--allow-linked-filestore`, warn with the incoming link names and leave
+  the links unchanged. They will resolve to the replacement after cutover;
+  attachments absent from the backup may no longer be available to linked
+  databases. Stop Odoo for the linked databases as well as the target.
+- If incoming links exist, only allow the cutover when staging has a real
+  filestore directory. Do not turn working links into permanently dangling
+  links for a database-only dump. Inspection failures are not overridable.
+- Normal replacement confirmation, dry-run behavior, and recovery are unchanged.
+
+- [x] Cover default refusal, explicit opt-in, missing replacement, and a link
+      created after preflight.
+- [x] Implement the opt-in and document its trade-off.
+
+### Interactive Approval (2026-12-16)
+
+This supersedes the unconditional early refusal without the flag.
+
+- On a terminal with input enabled, ask once before importing. The confirmation
+  names the backup, target and detected links, and warns that missing attachments
+  may become unavailable. Answering no aborts before staging. `--force` does not
+  bypass this approval.
+- With no terminal or input disabled, require `--allow-linked-filestore` as
+  before. Dry runs never ask.
+- Interactive approval covers only the links shown. If an unapproved link is
+  detected at cutover, refuse without prompting under the lock. The explicit
+  flag applies to all links. The replacement directory is still required.
+
+- [x] Cover interactive approval, refusal, disabled input, and a new link after approval.
+
+### Restore Staging Cleanup (2026-12-16)
+
+**Status:** Implemented (not yet shipped)
+
+This supersedes the decision to keep all failed staging assets. The
+previous live database is still preserved as recovery.
+
+- If a replacement restore fails or is interrupted during import or
+  neutralization, remove only the staging database created by that invocation
+  and its matching filestore. A failed database create does not authorize
+  removal. Refuse to start staging if its filestore path already exists.
+- `osh db restore --keep-staging` preserves failed staging for diagnosis.
+  Cleanup failure reports the staging name without hiding the original error.
+  Never remove the filestore if the database could not be dropped.
+- Once promotion starts, do not automatically delete staging on error.
+  Report the staging, target, and recovery names so the operator can inspect
+  the database and filestore before retrying. A hard kill cannot run cleanup.
+- `osh db restore-cleanup` previews database and filestore candidates matching
+  the exact generated `osh-restore-<32 lowercase hex characters>` format on
+  the configured server and in the runtime data directory. Matches are
+  candidates, not proof that a restore is abandoned.
+- `osh db restore-cleanup NAME` requires an interactive, default-no
+  confirmation for that exact name after the operator verifies no restore
+  is running. There is no bulk or non-interactive deletion. Reject recovery
+  names, the current target, incoming filestore links, and a present cutover
+  lock. Do not force-disconnect any clients or start a stopped runtime just
+  to preview candidates.
+
+- [x] Cover the replacement failure, interrupt, keep, and promotion cases.
+- [x] Cover preview and single-candidate confirmation and refusal.
+- [x] Implement and document the restore cleanup contract.
+
+### Review Follow-up (2026-12-16)
+
+- Refuse a ZIP restore before creating the target database if PostgreSQL
+  reports it absent but other filestores link to its path. The direct
+  restore path has no recovery cutover, so neither `--force` nor
+  `--allow-linked-filestore` can authorize replacing those files.
+- An incoming link can name the same filestore with a trailing `/.`.
+  Report it in `db show` and apply the same restore and cleanup guards.
+- An inaccessible parent directory is not evidence that a cutover lock,
+  filestore, or incoming links are absent. Refuse destructive operations
+  when the runtime cannot inspect the relevant paths.

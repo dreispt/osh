@@ -1,12 +1,14 @@
 """Built-in backup plugin for Osh.
 
-Provides the `osh db backup`, `osh db restore`, `osh db backups` and
-`osh db remote` commands, and the bundled backup source schemes
+Provides the `osh db backup`, `osh db restore`, `osh db backups`,
+`osh db restore-cleanup` and `osh db remote` commands, and the bundled
+backup source schemes
 (db://, http(s)://, odoosh://, ssh://). The former `osh backup` spellings
 remain as hidden deprecated aliases.
 
 Commands self-describe through ``_cli_name``-named ``CommandHandler``
-classes — ``DbGet``/``DbRestore``/``DbBackups`` are leaf commands and ``DbRemote`` a
+classes — ``DbGet``/``DbRestore``/``DbBackups``/``DbRestoreCleanup`` are
+leaf commands and ``DbRemote`` a
 ``@subcommand``-method group; sources register by subclassing
 ``BackupSource`` — the same channel third-party plugins use.
 The classes are re-exported here so the loader can discover them among
@@ -34,3 +36,4 @@ from .sources import (  # noqa: F401 — re-exported for source discovery
     OdooshSource,
     SshSource,
 )
+from .staging import DbRestoreCleanup  # noqa: F401 — re-exported for handler discovery

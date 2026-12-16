@@ -41,9 +41,13 @@ Read-only commands accept `--json` and print a stable JSON document on
 stdout; diagnostics stay on stderr, so `osh ... --json 2>/dev/null`
 parses cleanly:
 
-- `osh db show --json` — branch → database resolution and existence
-  (`exists` is `null` when the database cannot be probed — e.g. the
-  runtime is down — never a guessed `false`)
+- `osh db show --json` — branch → database resolution and existence,
+  plus the runtime filestore's `path`, `type`, and symlink `target`
+  under `filestore` (inside a project). Its `linked_by` field lists
+  sibling symlinks that point at the filestore, or is `null` if the
+  links cannot be inspected. `exists` is `null` when the
+  database cannot be probed — e.g. the runtime is down — never a
+  guessed `false`
 - `osh db list --json` — project databases (plus plugin extras such as
   dangling filestores)
 - `osh config show --json` — the project's `.osh/config.toml` sections

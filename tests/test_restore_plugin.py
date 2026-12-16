@@ -6,6 +6,7 @@ import os
 import types
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from osh.cli_utils import handler_command
@@ -886,6 +887,112 @@ def test_promote_restore_refuses_to_break_a_linked_copy(
     )
     assert (filestore / staging / "payload.txt").read_text() == "new-staging-bytes"
     assert not (filestore / recovery).exists()
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "default",
+        "allow",
+        "missing",
+        "late",
+        "accept",
+        "decline",
+        "no-input",
+        "late-after-approval",
+    ],
+)
+def test_restore_replacing_shared_filestore(
+    monkeypatch, tmp_path, in_project, scenario
+):
+    """An operator can explicitly restore over a shared filestore without unlinking copies."""
+    from osh.plugins.osh_backup import restore_cmd, restore_ops
+
+    filestore, renames, _ = _stage_promote_filestores(monkeypatch, tmp_path, in_project)
+    target = "restore-target"
+    original = filestore / target
+    dump = in_project / "backup.sql"
+    dump.write_text("SELECT 1;")
+    links = (filestore / "branch-copy", filestore / "another-copy")
+    link_targets = (f"./{target}", str(original))
+    late_link = filestore / "late-copy"
+
+    def link_copies():
+        for link, link_target in zip(links, link_targets):
+            link.symlink_to(link_target, target_is_directory=True)
+
+    if scenario != "late":
+        link_copies()
+
+    created = []
+
+    def import_backup(base, dump_path, db_name, **kwargs):
+        if scenario == "late":
+            link_copies()
+        if scenario == "late-after-approval":
+            late_link.symlink_to(target, target_is_directory=True)
+        if scenario != "missing":
+            stage = filestore / db_name
+            stage.mkdir()
+            (stage / "payload.txt").write_text("restored attachments")
+
+    monkeypatch.setattr(restore_cmd, "require_database_status", lambda *a, **kw: True)
+    monkeypatch.setattr(restore_cmd, "check_run_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        restore_cmd, "create_db", lambda base, name, **kw: created.append(name)
+    )
+    monkeypatch.setattr(restore_ops, "restore_dump", import_backup)
+    interactive = scenario in ("accept", "decline", "no-input", "late-after-approval")
+    monkeypatch.setattr("osh.cli_utils.stdin_is_tty", lambda: interactive)
+    args = [str(dump), "--db", target, "--no-neutralize"]
+    if scenario != "accept":
+        args.append("--force")
+    if scenario in ("allow", "missing"):
+        args.append("--allow-linked-filestore")
+
+    result = CliRunner().invoke(
+        restore,
+        args,
+        input="n\n" if scenario == "decline" else "y\n" if interactive else None,
+        env={"OSH_NO_INPUT": "1" if scenario == "no-input" else "0"},
+    )
+    if interactive and scenario != "no-input":
+        assert result.output.count("[y/N]") == 1, result.output
+        prompt = result.output.split("[y/N]", 1)[0]
+        assert str(dump) in prompt
+        assert target in prompt
+        assert "attachments" in prompt
+        assert all(link.name in prompt for link in links)
+    if scenario == "no-input":
+        assert "[y/N]" not in result.output
+    if scenario == "late-after-approval":
+        assert late_link.name in result.output
+        assert (late_link / "payload.txt").read_text() == "old-target-bytes"
+
+    if scenario in ("allow", "accept"):
+        assert result.exit_code == 0, result.output
+        assert "attachments" in result.output
+        assert len(renames) == 1
+        (recovery,) = filestore.glob("osh-recovery-*")
+        assert (recovery / "payload.txt").read_text() == "old-target-bytes"
+        expected = "restored attachments"
+    else:
+        assert result.exit_code != 0, result.output
+        assert not renames
+        assert not list(filestore.glob("osh-recovery-*"))
+        expected = "old-target-bytes"
+        if scenario == "missing":
+            assert "no replacement filestore directory" in result.output
+        elif scenario == "decline":
+            assert "Aborted" in result.output
+        else:
+            assert "--allow-linked-filestore" in result.output
+    assert len(created) == (0 if scenario in ("default", "decline", "no-input") else 1)
+    assert (original / "payload.txt").read_text() == expected
+    for link, link_target in zip(links, link_targets):
+        assert link.name in result.output
+        assert os.readlink(link) == link_target
+        assert (link / "payload.txt").read_text() == expected
 
 
 def test_failed_promotion_only_unlocks_after_a_known_rollback(

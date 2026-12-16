@@ -894,7 +894,9 @@ def test_db_safety_restore_preview_never_prompts_for_existing_target(
     assert writes == [], f"unexpected writes: {writes}"
 
 
-def test_db_safety_failed_restore_writes_only_to_staging(in_project, monkeypatch):
+def test_db_safety_failed_restore_writes_only_to_staging(
+    in_project, monkeypatch, tmp_path
+):
     """A failed replacement restore leaves the live target untouched.
 
     Restoring over an existing database used to ``dropdb`` the live
@@ -903,9 +905,32 @@ def test_db_safety_failed_restore_writes_only_to_staging(in_project, monkeypatch
     promotes after the dump and neutralize succeed; on failure nothing
     outside staging may be written.
     """
+    from osh import db as db_helpers
+
     target = "restore-target"
+    data_dir = tmp_path / "odoo-data"
+    filestore = data_dir / "filestore"
+    live_store = filestore / target
+    live_store.mkdir(parents=True)
+    attachment = live_store / "attachment"
+    attachment.write_text("original attachment")
+    (in_project / ".odoorc").write_text(f"[options]\ndata_dir = {data_dir}\n")
+    real_runtime = db_helpers.run_in_runtime
     _quiet_restore_diagnostics(monkeypatch)
     writes = _install_fake_pg(monkeypatch, catalog_present={target}, allow_create=True)
+    fake_pg = db_helpers.run_in_runtime
+
+    def runtime(ctx, base, argv, **kwargs):
+        if argv[0] == "sh" and any(
+            Path(arg).is_relative_to(filestore) for arg in argv[1:]
+        ):
+            return real_runtime(ctx, base, argv, **kwargs)
+        if argv[0] == "dropdb":
+            writes.append((argv, kwargs.get("input")))
+            return 0, "", ""
+        return fake_pg(ctx, base, argv, **kwargs)
+
+    monkeypatch.setattr(db_helpers, "run_in_runtime", runtime)
     streamed = _install_failing_restore_stream(monkeypatch, writes)
     set_project_config(in_project, "db", "default", target)
     dump = in_project / "dump.sql"
@@ -924,6 +949,8 @@ def test_db_safety_failed_restore_writes_only_to_staging(in_project, monkeypatch
     # The staging restore must run psql with the fail-fast flag, or SQL
     # errors cannot abort the import.
     assert any("ON_ERROR_STOP=1" in " ".join(argv) for argv in streamed)
+    assert attachment.read_text() == "original attachment"
+    assert list(filestore.iterdir()) == [live_store]
 
 
 # ---------------------------------------------------------------------------

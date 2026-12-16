@@ -12,7 +12,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import click
 
@@ -30,6 +30,18 @@ from .common import (
 from .termui import choose, file_progress, human_duration, stdin_progress
 
 _TEST_DB_SUFFIX = "_oshtest"
+
+# Shell file tests conflate missing and inaccessible paths. Check that the
+# nearest existing ancestor can be searched before treating a path as absent.
+PATH_PARENT_PROBE = (
+    "path_parent_accessible() { "
+    'case "$1" in */*) set -- "${1%/*}"; [ -n "$1" ] || set -- /;; '
+    "*) set -- .;; esac; "
+    'if [ -d "$1" ]; then [ -x "$1" ]; '
+    'elif [ "$1" = / ] || [ "$1" = . ] || [ -e "$1" ] || [ -L "$1" ]; '
+    'then return 1; else path_parent_accessible "$1"; fi; '
+    "}; "
+)
 
 
 def sanitize_db_name(name):
@@ -811,6 +823,39 @@ def filestore_path(base, db_name):
     if data_dir is None:
         return None
     return f"{data_dir}/filestore/{db_name}"
+
+
+def find_filestore_links(ctx, base, path, *, dry_run=False):
+    """Return sorted names of sibling symlinks that directly name a runtime filestore."""
+    target = PurePosixPath(path)
+    script = PATH_PARENT_PROBE + (
+        'path_parent_accessible "$1" || exit 12; '
+        'if [ ! -e "$1" ] && [ ! -L "$1" ]; then exit 0; fi; '
+        '[ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ] || exit 12; '
+        'cd -P "$1" || exit 12; root=$(pwd -P) || exit 12; '
+        "for link in ./* ./.[!.]* ./..?*; do "
+        '[ -L "$link" ] && [ "${link#./}" != "$2" ] || continue; '
+        'dest=$(readlink -- "$link") || exit 12; '
+        'while :; do case "$dest" in */) dest=${dest%/};; '
+        "*/.) dest=${dest%/.};; *) break;; esac; done; "
+        'case "$dest" in /*) ;; *) dest="$root/$dest";; esac; '
+        '[ "${dest##*/}" = "$2" ] || continue; '
+        "parent=${dest%/*}; "
+        'dir=$(cd -P "${parent:-/}" 2>/dev/null && pwd -P) || continue; '
+        'if [ "$dir" = "$root" ]; then printf "%s\\000" "${link#./}" || exit 12; fi; '
+        "done; exit 0"
+    )
+    status, stdout, stderr = run_in_runtime(
+        ctx,
+        base,
+        ["sh", "-c", script, "sh", str(target.parent), target.name],
+        dry_run=dry_run,
+    )
+    if status != 0:
+        raise click.ClickException(
+            f"Could not inspect filestore links for '{target.name}': {stderr}"
+        )
+    return tuple(sorted(stdout[:-1].split("\0"))) if stdout else ()
 
 
 def resolve_db_name(base, verbose=False, branch=None):

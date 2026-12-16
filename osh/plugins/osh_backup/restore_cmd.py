@@ -5,7 +5,7 @@ import uuid
 
 import click
 
-from ... import echo
+from ... import cli_utils, echo
 from ...cli_utils import confirm_or_force, emit_json
 from ...commands.helpers import check_run_diagnostics
 from ...commands.odoo_cmd import odoo
@@ -13,6 +13,7 @@ from ...common import find_project_root
 from ...db import (
     create_db,
     database_exists,
+    filestore_path,
     get_database_version,
     require_database_status,
     resolve_db_name,
@@ -23,7 +24,7 @@ from ...db import (
 from ...handlers import CommandHandler
 from ...utils.odoo_layout import find_odoo_executable
 from ...utils.version import get_version_tuple
-from . import restore_ops
+from . import restore_ops, staging
 from .cache import list_cache
 from .remotes import newest_cache_for_remote, newest_cache_for_source
 
@@ -47,9 +48,13 @@ class DbRestore(CommandHandler):
     inside the same transaction that installs the staging database under
     the target name. Stop Odoo and other client connections to the target
     before promoting; an open session blocks the rename. If the restore
-    into staging fails, the live database is untouched. If promotion is
-    interrupted, the staging/recovery names are logged — inspect those
-    databases and filestore directories before retrying.
+    into staging fails or is interrupted, osh tries to remove the staging
+    database and filestore that run created — pass ``--keep-staging``
+    to preserve them for inspection instead. If promotion is interrupted,
+    the staging/recovery names are logged — inspect those databases and
+    filestore directories before retrying. Abandoned staging left behind
+    by ``--keep-staging`` or an interrupted run is removed interactively
+    with ``osh db restore-cleanup``.
 
     PostgreSQL credentials are read from ``.osh/odoo.conf`` (or ``.odoorc``)
     for every spawned tool, so no process environment changes are needed.
@@ -72,6 +77,13 @@ class DbRestore(CommandHandler):
     When replacing an existing database, the old filestore moves to the
     recovery name's directory — it is archived, not shared with the
     replacement.
+
+    When other filestores link to the target, interactive restores ask
+    before importing. Non-interactive restores require
+    --allow-linked-filestore. Cutover requires a replacement filestore
+    directory. The links will use the restored files, and attachments
+    absent from the backup may be unavailable. Stop Odoo for the linked
+    databases as well as the target before cutover.
 
     After the dump is restored, the database is neutralized. Odoo 16.0+ uses
     `odoo-bin neutralize -d <db>`; older versions get the bundled SQL
@@ -105,7 +117,11 @@ class DbRestore(CommandHandler):
 
     dump = None
     force = False
+    allow_linked_filestore = False
+    approved_filestore_links = ()
     no_neutralize = False
+    keep_staging = False
+    _staging_created = False
     scripts = ()
     skips = ()
     neutralize_scripts = ()
@@ -121,9 +137,19 @@ class DbRestore(CommandHandler):
         help="Overwrite an existing target database without asking.",
     )
     @click.option(
+        "--allow-linked-filestore",
+        is_flag=True,
+        help="Let existing filestore links use the restored files. Requires a replacement filestore when links exist.",
+    )
+    @click.option(
         "--no-neutralize",
         is_flag=True,
         help="Skip neutralizing the database after restoring.",
+    )
+    @click.option(
+        "--keep-staging",
+        is_flag=True,
+        help="Keep a failed staging database and filestore for inspection.",
     )
     @click.option(
         "--script",
@@ -244,10 +270,41 @@ class DbRestore(CommandHandler):
             return exists
         exists = require_database_status(self.base, self.db_name, ctx=self.ctx)
         if not exists:
+            if self.backup_fmt == "zip":
+                links = restore_ops.linked_restore_filestores(
+                    self.base, self.db_name, ctx=self.ctx
+                )
+                if links:
+                    names = ", ".join(map(repr, links))
+                    raise click.ClickException(
+                        f"Cannot restore '{self.db_name}': the database is absent, "
+                        f"but its filestore is linked by {names}. Restore to "
+                        "a different database or make the linked copies independent."
+                    )
             return False
-        confirm_or_force(
+        prompt = (
             f"Replace existing database '{self.db_name}' with backup "
-            f"'{self.dump_path}'?",
+            f"'{self.dump_path}'?"
+        )
+        if not self.allow_linked_filestore:
+            links = restore_ops.linked_restore_filestores(
+                self.base, self.db_name, ctx=self.ctx
+            )
+            if links:
+                if cli_utils.no_input() or not cli_utils.stdin_is_tty():
+                    raise click.ClickException(
+                        restore_ops.linked_filestore_refusal(self.db_name, links)
+                    )
+                click.confirm(
+                    f"{restore_ops.linked_filestore_warning(self.db_name, links)}"
+                    f"\n{prompt}",
+                    default=False,
+                    abort=True,
+                )
+                self.approved_filestore_links = links
+                return True
+        confirm_or_force(
+            prompt,
             force=self.force,
             non_interactive_error=(
                 f"Database '{self.db_name}' already exists. "
@@ -260,6 +317,7 @@ class DbRestore(CommandHandler):
         """Create the target database and stream the dump into it."""
         if not self.dry_run:
             create_db(self.base, self.db_name, ctx=self.ctx)
+            self._staging_created = True
         elif self.target_exists is False:
             # Only a confirmed-absent target is "would create" — an
             # unreachable probe must not preview a certainty.
@@ -286,26 +344,70 @@ class DbRestore(CommandHandler):
         and neutralization run against a fresh ``osh-restore-<id>``
         database, and only after both succeed does the promotion rename
         it into place — the old database becomes ``osh-recovery-<id>``.
-        A staging failure leaves the target untouched; staging artifacts
-        are kept for inspection rather than cleaned up automatically.
+        A staging failure leaves the target untouched; osh tries to
+        remove the staging database and filestore that run created,
+        unless ``--keep-staging`` preserves them for inspection. Once promotion
+        starts, nothing is deleted automatically — an interrupted or
+        uncertain promotion keeps every artifact and reports the names.
         """
         target = self.db_name
-        staging = f"osh-restore-{uuid.uuid4().hex}"
+        staging_name = f"osh-restore-{uuid.uuid4().hex}"
         recovery = f"osh-recovery-{uuid.uuid4().hex}"
-        self.db_name = staging
+        path = filestore_path(self.base, staging_name)
+        staging.require_unused_filestore(self.ctx, self.base, path)
+        echo.info(
+            f"Restoring '{target}' through staging database '{staging_name}'.",
+            err=True,
+        )
+        self.db_name = staging_name
+        self._staging_created = False
         try:
             self._restore_and_neutralize()
-        except Exception:
-            echo.error(
-                f"Restore into staging database '{staging}' failed — "
-                f"'{target}' was not modified. Staging database '{staging}' "
-                "and its filestore were left in place for inspection.",
-                err=True,
-            )
+        except (Exception, KeyboardInterrupt):
+            if self._staging_created:
+                if self.keep_staging:
+                    echo.warning(
+                        f"Keeping staging database '{staging_name}' and its "
+                        "filestore for inspection.",
+                        err=True,
+                    )
+                else:
+                    try:
+                        staging.remove_staging(
+                            self.ctx,
+                            self.base,
+                            staging_name,
+                            path,
+                            drop_database=True,
+                        )
+                    except (Exception, KeyboardInterrupt) as cleanup_error:
+                        echo.warning(
+                            f"Could not clean staging '{staging_name}': "
+                            f"{cleanup_error}. Inspect it with "
+                            "'osh db restore-cleanup'.",
+                            err=True,
+                        )
             raise
         finally:
             self.db_name = target
-        restore_ops.promote_restore(self.base, target, staging, recovery, ctx=self.ctx)
+        try:
+            restore_ops.promote_restore(
+                self.base,
+                target,
+                staging_name,
+                recovery,
+                ctx=self.ctx,
+                allow_linked_filestore=self.allow_linked_filestore,
+                approved_filestore_links=self.approved_filestore_links,
+            )
+        except (Exception, KeyboardInterrupt):
+            echo.warning(
+                "Promotion did not finish cleanly. Inspect database and "
+                f"filestore names '{target}', '{staging_name}', and "
+                f"'{recovery}' before retrying.",
+                err=True,
+            )
+            raise
 
     def neutralize(self):
         """Neutralize the restored database (Odoo command and/or SQL scripts).

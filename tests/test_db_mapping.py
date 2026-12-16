@@ -1102,21 +1102,109 @@ def test_db_show_gitless_reports_default(tmp_project, monkeypatch):
     assert "Database: project-default" in result.output
 
 
-def test_db_show_json(tmp_project, monkeypatch):
-    """`osh db show --json` emits the branch/database facts as JSON."""
-    # The catalog probe answers "f" — the database does not exist.
+@pytest.mark.parametrize(
+    "store_type, target",
+    [
+        ("directory", None),
+        ("symlink", "source-db"),
+        ("symlink", "missing-db"),
+        ("missing", None),
+        ("other", None),
+    ],
+)
+def test_db_show_filestore(in_project, monkeypatch, tmp_path, store_type, target):
+    """`osh db show` reports the resolved database's filestore.
+
+    The path is ``<data_dir>/filestore/<db>``; its type is ``directory``,
+    ``symlink`` (recorded even when dangling), ``missing`` or ``other``,
+    and a symlink's ``target`` is the stored link value — independent of
+    whether PostgreSQL is reachable.
+    """
+    data_dir = tmp_path / "odoo data"
+    store = data_dir / "filestore" / "project-default"
+    store.parent.mkdir(parents=True)
+    (in_project / ".odoorc").write_text(f"[options]\ndata_dir = {data_dir}\n")
+    if store_type == "directory":
+        store.mkdir()
+    elif store_type == "symlink":
+        if target == "source-db":
+            (data_dir / "filestore" / "source-db").mkdir()
+        store.symlink_to(target)
+    elif store_type == "other":
+        store.write_text("not a directory")
+    # "missing" leaves no entry at all.
+    linked_by = []
+    if store_type in ("directory", "missing"):
+        (store.parent / "project-linked-z").symlink_to(f"./{store.name}")
+        (store.parent / "project-linked-a").symlink_to(store)
+        (store.parent / "project-unrelated").symlink_to("other-db")
+        linked_by = ["project-linked-a", "project-linked-z"]
     monkeypatch.setattr(
-        "osh.db.run_in_runtime",
-        lambda *args, **kwargs: (0, "f\n", ""),
+        "osh.commands.db_cmd.database_exists", lambda *args, **kwargs: False
     )
-    monkeypatch.chdir(tmp_project)
+
     result = CliRunner().invoke(db, ["show", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {
         "branch": "default",
         "database": "project-default",
         "exists": False,
+        "filestore": {
+            "path": str(store),
+            "type": store_type,
+            "target": target,
+            "linked_by": linked_by,
+        },
     }
+
+    result = CliRunner().invoke(db, ["show"])
+    assert result.exit_code == 0, result.output
+    suffix = f" -> {target}" if target else ""
+    assert f"Filestore: {store} ({store_type}{suffix})" in result.output
+    if linked_by:
+        assert (
+            "Linked filestores for 'project-default': "
+            "'project-linked-a', 'project-linked-z'"
+        ) in result.output
+    else:
+        assert "Linked filestores for" not in result.output
+
+
+def test_db_show_filestore_unavailable(in_project, monkeypatch, tmp_path):
+    """When the runtime cannot answer the filestore probe, `db show`
+    still reports the path with unknown type/target — and `exists`
+    stays unknown rather than guessed."""
+    data_dir = tmp_path / "odoo data"
+    store = data_dir / "filestore" / "project-default"
+    (in_project / ".odoorc").write_text(f"[options]\ndata_dir = {data_dir}\n")
+    monkeypatch.setattr(
+        "osh.commands.db_cmd.database_exists", lambda *args, **kwargs: None
+    )
+
+    def unavailable(ctx, base, argv, *, dry_run=False):
+        assert dry_run
+        return 1, "", ""
+
+    monkeypatch.setattr("osh.commands.db_cmd.run_in_runtime", unavailable)
+
+    result = CliRunner().invoke(db, ["show", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "branch": "default",
+        "database": "project-default",
+        "exists": None,
+        "filestore": {
+            "path": str(store),
+            "type": None,
+            "target": None,
+            "linked_by": None,
+        },
+    }
+
+    result = CliRunner().invoke(db, ["show"])
+    assert result.exit_code == 0, result.output
+    assert f"Filestore: {store} (unknown)" in result.output
+    assert "Linked filestores for" not in result.output
 
 
 def test_list_command_json(tmp_project, pg_db, monkeypatch):
