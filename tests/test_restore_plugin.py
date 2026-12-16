@@ -162,13 +162,13 @@ def test_restore_db_exists_confirms_on_tty(
     # database that is then promoted over the target.
     assert patched_restore["dropped"] == []
     (created,) = patched_restore["created"]
-    assert created.startswith("osh-restore-")
+    assert created.startswith("osh-restore-project-")
     assert patched_restore["restore"] == [(dump.resolve(), created, False)]
     assert len(patched_restore["promoted"]) == 1
     target, staging, recovery = patched_restore["promoted"][0]
     assert target == db_name
     assert staging == created
-    assert recovery.startswith("osh-recovery-")
+    assert recovery.startswith("osh-recovery-project-")
 
 
 def test_restore_db_exists_no_input_requires_force(

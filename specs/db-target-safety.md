@@ -116,3 +116,27 @@ previous live database is still preserved as recovery.
 - An inaccessible parent directory is not evidence that a cutover lock,
   filestore, or incoming links are absent. Refuse destructive operations
   when the runtime cannot inspect the relevant paths.
+
+### Attributable Staging Artifacts (2026-12-16)
+
+Staging and recovery names are bare UUIDs today. On a shared PostgreSQL
+server `osh db restore-cleanup` cannot say which project a candidate
+belongs to.
+
+- Generated staging and recovery names embed the project slug:
+  `osh-restore-<slug>-<hex>` and `osh-recovery-<slug>-<hex>`. The slug is
+  the project database prefix without its trailing dash, truncated to 17
+  characters so names always fit the 63-byte limit with the full 32 hex
+  characters. Outside a project there is no slug: the legacy bare
+  `osh-<kind>-<hex>` format is kept.
+- `osh db restore-cleanup` accepts both formats. A bare-hex name is a
+  candidate only with exactly 32 lowercase hex characters (legacy).
+  A slugged name is a candidate when it ends in exactly 32 lowercase hex
+  characters after the slug.
+- When staging is created, set a database comment recording the target
+  database, the project path, and the creation time. Use `COMMENT ON
+DATABASE`; failure to comment does not fail the restore.
+- The cleanup preview shows each database candidate's comment when one is
+  present. A missing or unreadable comment never fails the preview.
+- Recovery databases are renamed, not created; their attribution is the
+  project slug in the name. No comment is set for them.
