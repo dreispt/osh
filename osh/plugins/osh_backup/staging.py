@@ -6,6 +6,7 @@ staging database and filestore a failed replacement restore created.
 """
 
 import re
+from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
 import click
@@ -14,15 +15,70 @@ from ... import cli_utils, db, echo
 from ...common import find_project_root
 from ...handlers import CommandHandler
 
-_STAGING_NAME = re.compile(r"osh-restore-[0-9a-f]{32}")
+# Legacy names are a bare UUID; names generated in a project carry the
+# project slug before the same 32 lowercase hex characters.
+_STAGING_NAME = re.compile(r"osh-restore-(?:[a-z0-9_.-]+-)?[0-9a-f]{32}")
+_NAME_SLUG_MAX = 17
+
+
+def generated_name(base, kind, hexid):
+    """Return an attributable ``osh-<kind>-`` restore artifact name.
+
+    In a project the database prefix slug — truncated so the name always
+    fits PostgreSQL's 63-byte limit — precedes the hex id, making the
+    owning project visible in any database listing. Outside a project
+    the legacy bare ``osh-<kind>-<hex>`` format is kept.
+    """
+    prefix = f"osh-{kind}-"
+    if base is not None:
+        slug = db.project_db_prefix(base).removesuffix("-")[:_NAME_SLUG_MAX]
+        if slug:
+            return f"{prefix}{slug}-{hexid}"
+    return f"{prefix}{hexid}"
+
+
+def comment_staging(ctx, base, name, target):
+    """Best-effort database comment recording the staging provenance.
+
+    The comment names the restore target, the project path, and the
+    creation time so ``osh db restore-cleanup`` can attribute abandoned
+    staging on a shared server. A failure — missing permissions or an
+    unreachable server — never fails the restore.
+    """
+    project = str(base) if base is not None else "(no project)"
+    created = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    comment = (
+        f"osh restore staging of '{target}' from project {project} "
+        f"created {created}"
+    )
+    for maintenance in ("postgres", "template1"):
+        try:
+            returncode, _, stderr = db.psql(
+                base,
+                maintenance,
+                "COMMENT ON DATABASE :\"db\" IS :'comment'",
+                variables={"db": name, "comment": comment},
+                ctx=ctx,
+            )
+        except Exception:
+            returncode, stderr = 1, ""
+        if returncode == 0:
+            return
+    echo.warning(
+        f"Could not comment staging database '{name}' "
+        f"({stderr.strip() or 'unreachable'}); restore continues.",
+        err=True,
+    )
 
 
 class DbRestoreCleanup(CommandHandler):
     """Preview or remove abandoned ``osh db restore`` staging artifacts.
 
     With no NAME, lists staging candidates — databases and filestore
-    directories matching ``osh-restore-<32 lowercase hex>`` — found on
-    the configured server and in the runtime data directory. A match is
+    directories named ``osh-restore-<32 lowercase hex>`` (legacy) or
+    ``osh-restore-<project>-<32 lowercase hex>`` — found on the
+    configured server and in the runtime data directory, with the
+    database comment when one records the restore's origin. A match is
     a candidate, not proof a restore is abandoned; the listing changes
     nothing.
 
@@ -101,6 +157,7 @@ def _preview(ctx, base):
     if not candidates:
         echo.info("No restore staging candidates found.")
         return
+    comments = _staging_comments(ctx, base)
     for name in sorted(candidates):
         present = [
             label
@@ -110,13 +167,40 @@ def _preview(ctx, base):
             )
             if name in names
         ]
-        echo.info(f"{name}  ({', '.join(present)})")
+        line = f"{name}  ({', '.join(present)})"
+        comment = comments.get(name)
+        if comment:
+            line += f"  — {comment}"
+        echo.info(line)
     echo.info(
         "Staging candidates can still belong to a running restore. "
         "Inspect first, then remove one with 'osh db restore-cleanup NAME' "
         "— it asks for interactive confirmation.",
         err=True,
     )
+
+
+def _staging_comments(ctx, base):
+    """Return ``{name: comment}`` for staging databases, best-effort.
+
+    ``psql -l`` already established that the ``postgres`` maintenance
+    database answers; a failed or empty query degrades to no comments
+    rather than failing the preview. A stopped runtime is not started.
+    """
+    args = ["psql", "-X", "-w", "-d", "postgres", "-t", "-A", "-F", "\t"]
+    sql = (
+        "SELECT datname, coalesce(obj_description(oid, 'pg_database'), '') "
+        "FROM pg_database WHERE datname LIKE 'osh-restore-%'"
+    )
+    returncode, stdout, _ = db.run_in_runtime(ctx, base, args, input=sql, dry_run=True)
+    if returncode != 0 or not stdout:
+        return {}
+    comments = {}
+    for line in stdout.splitlines():
+        name, _, comment = line.partition("\t")
+        if comment.strip():
+            comments[name] = " ".join(comment.split())
+    return comments
 
 
 def _filestore_candidates(ctx, base):

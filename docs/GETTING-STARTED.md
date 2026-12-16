@@ -148,7 +148,10 @@ directories before retrying. If the restore into staging fails before
 promotion, osh tries to remove the staging database and filestore it
 created; `--keep-staging` preserves them for inspection, and
 `osh db restore-cleanup NAME` removes abandoned staging after an
-interactive confirmation.
+interactive confirmation. Staging databases carry the project slug in
+their name and a comment recording the restore target and origin, so
+the plain `osh db restore-cleanup` preview can attribute candidates on
+a shared PostgreSQL server.
 
 If other databases link to the target filestore, an interactive restore
 asks for approval before importing. Non-interactive restores need

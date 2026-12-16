@@ -81,9 +81,13 @@ override a bundled default, place a same-named script in either directory.
 ## `osh db restore-cleanup [NAME]`
 
 Manages abandoned `osh-restore-*` staging left behind by `--keep-staging`
-or an interrupted restore. With no NAME it previews candidates —
-databases and filestore directories matching the generated staging format
-on the configured server and in the runtime data directory — read-only,
+or an interrupted restore. Staging created inside a project is named
+`osh-restore-<project>-<id>` so the owning project is visible in any
+database listing, and its database comment records the restore target,
+the project path, and the creation time. With no NAME it previews
+candidates — databases and filestore directories matching either the
+project-slugged or the legacy bare-id staging format on the configured
+server and in the runtime data directory, with their comments — read-only,
 without starting a stopped runtime. A match is a candidate, not proof the
 restore is abandoned.
 

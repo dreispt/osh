@@ -122,6 +122,7 @@ class DbRestore(CommandHandler):
     no_neutralize = False
     keep_staging = False
     _staging_created = False
+    _staging_target = None
     scripts = ()
     skips = ()
     neutralize_scripts = ()
@@ -318,6 +319,10 @@ class DbRestore(CommandHandler):
         if not self.dry_run:
             create_db(self.base, self.db_name, ctx=self.ctx)
             self._staging_created = True
+            if self._staging_target is not None:
+                staging.comment_staging(
+                    self.ctx, self.base, self.db_name, self._staging_target
+                )
         elif self.target_exists is False:
             # Only a confirmed-absent target is "would create" — an
             # unreachable probe must not preview a certainty.
@@ -351,8 +356,8 @@ class DbRestore(CommandHandler):
         uncertain promotion keeps every artifact and reports the names.
         """
         target = self.db_name
-        staging_name = f"osh-restore-{uuid.uuid4().hex}"
-        recovery = f"osh-recovery-{uuid.uuid4().hex}"
+        staging_name = staging.generated_name(self.base, "restore", uuid.uuid4().hex)
+        recovery = staging.generated_name(self.base, "recovery", uuid.uuid4().hex)
         path = filestore_path(self.base, staging_name)
         staging.require_unused_filestore(self.ctx, self.base, path)
         echo.info(
@@ -361,6 +366,7 @@ class DbRestore(CommandHandler):
         )
         self.db_name = staging_name
         self._staging_created = False
+        self._staging_target = target
         try:
             self._restore_and_neutralize()
         except (Exception, KeyboardInterrupt):
@@ -390,6 +396,7 @@ class DbRestore(CommandHandler):
             raise
         finally:
             self.db_name = target
+            self._staging_target = None
         try:
             restore_ops.promote_restore(
                 self.base,
