@@ -13,6 +13,7 @@ cache, no remotes and no project filestore.
 """
 
 import json
+import re
 
 import click
 import pytest
@@ -420,13 +421,13 @@ def test_db_restore_outside_project_force_gates_existing_target(
     # database that is then promoted over the target.
     assert patched_restore_no_project["dropped"] == []
     (created,) = patched_restore_no_project["created"]
-    assert created.startswith("osh-restore-")
+    assert re.fullmatch(r"osh-restore-[0-9a-f]{32}", created)
     assert patched_restore_no_project["restore"] == [(dump.resolve(), created, False)]
     assert len(patched_restore_no_project["promoted"]) == 1
     target, staging, recovery = patched_restore_no_project["promoted"][0]
     assert target == name
     assert staging == created
-    assert recovery.startswith("osh-recovery-")
+    assert re.fullmatch(r"osh-recovery-[0-9a-f]{32}", recovery)
 
 
 # Project-bound commands stay project-bound ---------------------------------

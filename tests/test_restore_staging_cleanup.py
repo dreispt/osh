@@ -26,11 +26,13 @@ STAGE_FS_ONLY = "osh-restore-" + "f" * 32
 RECOVERY_DB = "osh-recovery-" + "c" * 32
 TARGET_DB = "restore-target"
 OTHER_DB = "other-db"
+SLUGGED_A = "osh-restore-project-" + "7" * 32
 MALFORMED = (
     "osh-restore-xyz",
     "osh-restore-" + "d" * 31,
     "osh-restore-" + "e" * 33,
     "osh-restore-" + "g" * 32,
+    "osh-restore-project-" + "d" * 31,
 )
 
 
@@ -46,6 +48,7 @@ class _FakePg:
     def __init__(self):
         self.databases = {"postgres", "template1"}
         self.created, self.dropped, self.promotions = [], [], []
+        self.comments = {}
         self.promote_rc, self.promote_stderr = 0, ""
         self.fail_create, self.fail_drop = (), ()
         self._real = None
@@ -90,6 +93,12 @@ class _FakePg:
             )
         if "ALTER DATABASE" in sql and "RENAME" in sql:
             return self._promote(variables, pack)
+        if "COMMENT ON DATABASE" in sql:
+            self.comments[variables["db"]] = variables["comment"]
+            return pack(0)
+        if "obj_description" in sql:
+            rows = "".join(f"{n}\t{c}\n" for n, c in sorted(self.comments.items()))
+            return pack(0, rows)
         if "SELECT 1" in sql:
             return pack(0, "1\n")
         raise AssertionError(f"unexpected psql call: {argv}")
@@ -241,7 +250,7 @@ def test_failed_restore_drops_only_its_staging(
     result, writes = _run(pg_env, monkeypatch, tmp_path, fail=failure)
     assert result.exit_code != 0 and expected in result.output
     (staging,) = writes
-    assert staging.startswith("osh-restore-")
+    assert re.fullmatch(r"osh-restore-project-[0-9a-f]{32}", staging)
     assert pg_env.created == [staging] == pg_env.dropped
     _assert_bystanders(pg_env, staging)
     assert promoted == []
@@ -312,16 +321,26 @@ def test_failed_neutralization_also_cleans_staging(pg_env, monkeypatch, tmp_path
     _assert_bystanders(pg_env, staging)
 
 
+def test_staging_database_records_provenance_comment(pg_env, monkeypatch, tmp_path):
+    """A restore comments its staging db with target, project and time."""
+    result, writes = _run(pg_env, monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    (staging,) = writes
+    comment = pg_env.comments.get(staging)
+    assert comment is not None
+    assert TARGET_DB in comment and str(pg_env.project) in comment
+
+
 def test_staging_filestore_collision_stops_restore(pg_env, monkeypatch, tmp_path):
     """A pre-existing staging filestore path stops the restore first."""
     fixed = uuid.UUID("0123456789abcdef0123456789abcdef")
     monkeypatch.setattr(uuid, "uuid4", lambda: fixed)
-    store = pg_env.filestore / f"osh-restore-{fixed.hex}"
+    store = pg_env.filestore / f"osh-restore-project-{fixed.hex}"
     store.mkdir()
     (store / "payload.txt").write_text("someone-else")
     _promote_recorder(monkeypatch)
     result, writes = _run(pg_env, monkeypatch, tmp_path)
-    staging = f"osh-restore-{fixed.hex}"
+    staging = f"osh-restore-project-{fixed.hex}"
     assert result.exit_code != 0 and staging in result.output
     assert writes == []
     assert (store / "payload.txt").read_text() == "someone-else"
@@ -356,7 +375,7 @@ def test_promotion_failure_keeps_staging_and_reports_names(
     result, writes = _run(pg_env, monkeypatch, tmp_path)
     assert result.exit_code != 0
     (staging,) = writes
-    recovery = re.search(r"osh-recovery-[0-9a-f]{32}", result.output)
+    recovery = re.search(r"osh-recovery-project-[0-9a-f]{32}", result.output)
     assert recovery and TARGET_DB in result.output and staging in result.output
     assert pg_env.promotions == [(TARGET_DB, staging, recovery.group(0))]
     assert staging in pg_env.databases and pg_env.dropped == []
@@ -415,6 +434,35 @@ def test_cleanup_preview_lists_only_candidates(pg_env):
     assert result.exit_code == 0 and STAGE_A in result.output
 
 
+def test_cleanup_preview_attributes_candidates(pg_env):
+    """Slugged names list as candidates; comments name target and origin."""
+    _seed_candidates(pg_env)
+    pg_env.databases.add(SLUGGED_A)
+    pg_env.comments[SLUGGED_A] = (
+        f"osh restore staging of '{TARGET_DB}' from project "
+        f"{pg_env.project} created 2026-12-16T18:00:00+00:00"
+    )
+    before = _state(pg_env)
+    result = _cleanup()
+    assert result.exit_code == 0, result.output
+    line = next(ln for ln in result.output.splitlines() if SLUGGED_A in ln)
+    assert TARGET_DB in line and str(pg_env.project) in line
+    assert _state(pg_env) == before
+
+
+def test_cleanup_removes_project_slugged_candidate(pg_env, monkeypatch):
+    """New-format staging names with a project slug are removable."""
+    _seed_candidates(pg_env)
+    pg_env.databases.add(SLUGGED_A)
+    _mkstore(pg_env, SLUGGED_A)
+    result = _confirm(monkeypatch, SLUGGED_A, "y\n")
+    assert result.exit_code == 0, result.output
+    assert SLUGGED_A not in pg_env.databases
+    assert set(pg_env.dropped) == {SLUGGED_A}
+    assert not (pg_env.filestore / SLUGGED_A).exists()
+    assert STAGE_A in pg_env.databases
+
+
 @pytest.mark.parametrize(
     "name,answer",
     [
@@ -424,6 +472,7 @@ def test_cleanup_preview_lists_only_candidates(pg_env):
         ("not-a-candidate", "y\n"),
         ("osh-restore-xyz", "y\n"),
         ("osh-restore-" + "d" * 31, "y\n"),
+        ("osh-restore-project-" + "d" * 31, "y\n"),
     ],
     ids=[
         "declined",
@@ -432,6 +481,7 @@ def test_cleanup_preview_lists_only_candidates(pg_env):
         "plain",
         "malformed",
         "short-hex",
+        "slugged-short-hex",
     ],
 )
 def test_cleanup_refuses_without_deleting(pg_env, monkeypatch, name, answer):

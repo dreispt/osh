@@ -347,6 +347,9 @@ def _install_fake_pg(
                     if name in catalog_fail:
                         return 2, "", f"FATAL: could not probe '{name}'"
                     return 0, "t\n" if name in catalog_present else "f\n", ""
+            if "COMMENT ON DATABASE" in (kwargs.get("input") or ""):
+                # Staging provenance metadata, not a data write.
+                return 0, "", ""
         if allow_create and argv[0] == "createdb":
             writes.append((argv, kwargs.get("input")))
             return 0, "", ""
