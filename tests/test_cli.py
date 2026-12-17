@@ -5,11 +5,17 @@ import json
 import re
 import runpy
 import subprocess
+import sys
 import time
 from inspect import signature
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover (<3.11)
+    import tomli as tomllib
 
 import pytest
 from click.testing import CliRunner
@@ -716,6 +722,7 @@ def osh_pipx_install(tmp_path, monkeypatch):
     pipx.touch(mode=0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setattr(update_cmd, "__version__", "2.1.1")
+    monkeypatch.setattr(sys, "prefix", str(prefix))
     monkeypatch.setattr(
         update_cmd,
         "sys",
@@ -912,6 +919,68 @@ def test_osh_plug_check_json_marks_a_pinned_install_without_network(
     assert result.exit_code == 0, result.output
     dists = {d["package"]: d for d in json.loads(result.output)}
     assert dists["osh-contrib"]["status"] == "pinned"
+
+
+def test_osh_plug_check_json_marks_short_commit_pin(tmp_path, monkeypatch):
+    """An abbreviated commit pin falls back to ``pinned`` when no named ref exists."""
+    full_sha = "fee2bd50ccfc5016a5007a6365e278323c8b4aed"
+    _plugin_site(
+        tmp_path,
+        monkeypatch,
+        contrib_vcs={"commit_id": full_sha, "requested_revision": "fee2bd5"},
+    )
+    calls = []
+
+    def fake(req, timeout=None):
+        calls.append(req)
+        raise HTTPError(req.full_url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+
+    result = CliRunner().invoke(main, ["plug", "check", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 2
+    dists = {d["package"]: d for d in json.loads(result.output)}
+    bundle = dists["osh-contrib"]
+    assert bundle["status"] == "pinned"
+    assert bundle["upstream_commit"] is None
+    assert bundle["error"] is None
+
+
+def test_osh_plug_check_json_follows_hex_named_branch(tmp_path, monkeypatch):
+    """A branch whose name looks like a short hex SHA still resolves as a branch."""
+    full_sha = "fee2bd50ccfc5016a5007a6365e278323c8b4aed"
+    _plugin_site(
+        tmp_path,
+        monkeypatch,
+        contrib_vcs={"commit_id": full_sha, "requested_revision": "fee2bd5"},
+    )
+
+    def fake(req, timeout=None):
+        url = _request_url(req)
+        if url.endswith("/git/ref/tags/fee2bd5"):
+            raise HTTPError(req.full_url, 404, "Not Found", None, None)
+        if url.endswith("/git/ref/heads/fee2bd5"):
+            return io.BytesIO(
+                json.dumps(
+                    {
+                        "ref": "refs/heads/fee2bd5",
+                        "object": {"sha": "b" * 40},
+                    }
+                ).encode()
+            )
+        pytest.fail(f"Unexpected request: {url}")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+
+    result = CliRunner().invoke(main, ["plug", "check", "--json"])
+
+    assert result.exit_code == 0, result.output
+    dists = {d["package"]: d for d in json.loads(result.output)}
+    bundle = dists["osh-contrib"]
+    assert bundle["status"] == "different"
+    assert bundle["upstream_commit"] == "b" * 40
 
 
 def test_osh_plug_check_json_follows_a_contrib_branch(tmp_path, monkeypatch):
@@ -1217,3 +1286,57 @@ def test_osh_auto_check_worker_caches_a_release_for_the_next_launch(
     assert second.exit_code == 0, second.output
     assert second.output.count("Osh 999.10.0 is available") == 1
     assert len(env.launches) == 1
+
+
+def test_osh_update_auto_check_preserves_annotated_config(user_config):
+    """Toggling `--auto-check` updates an annotated `[update]` table without duplicating it."""
+    user_config.parent.mkdir(parents=True)
+    user_config.write_text(
+        "[update] # Release notices\n"
+        "auto_check = true\n"
+        "\n"
+        "[user] # User defaults\n"
+        "verbosity = 2\n",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(main, ["update", "--auto-check", "off"])
+    assert result.exit_code == 0, result.output
+
+    parsed = tomllib.loads(user_config.read_text(encoding="utf-8"))
+    assert parsed["update"]["auto_check"] is False
+    assert parsed["user"]["verbosity"] == 2
+
+    # Also verify inserting into an existing annotated section with no key yet.
+    user_config.write_text(
+        "[update] # Release notices\n\n[user] # User defaults\nverbosity = 2\n",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(main, ["update", "--auto-check", "on"])
+    assert result.exit_code == 0, result.output
+
+    parsed = tomllib.loads(user_config.read_text(encoding="utf-8"))
+    assert parsed["update"]["auto_check"] is True
+    assert parsed["user"]["verbosity"] == 2
+
+
+def test_osh_auto_check_skips_pipx_pinned_install(osh_auto_check_env, osh_pipx_install):
+    """A pipx pin suppresses both cached notices and background workers."""
+    env = osh_auto_check_env
+    installer = osh_pipx_install
+    runner = _separate_stderr_runner()
+    _opt_into_auto_check()
+
+    env.cache.parent.mkdir(parents=True, exist_ok=True)
+    env.cache.write_text(
+        json.dumps({"last_attempt": time.time() - 6 * 86400, "latest": "999.10.0"})
+    )
+
+    installer.package["pinned"] = True
+    installer.saved.write_text(json.dumps({"main_package": installer.package}))
+
+    result = runner.invoke(main, ["exec"])
+    assert result.exit_code == 0, result.output
+    assert "is available" not in result.stderr
+    assert "is available" not in result.stdout
+    assert env.launches == []

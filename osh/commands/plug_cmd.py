@@ -17,6 +17,7 @@ from ..update_sources import (
 
 _CONTRIB_URL = f"https://github.com/{CONTRIB_REPOSITORY}"
 _SHA = re.compile(r"[a-fA-F0-9]{40}")
+_SHORT_SHA = re.compile(r"[a-fA-F0-9]{4,39}")
 _GUIDE = "https://github.com/dreispt/osh/blob/master/docs/PLUGINS.md#installing-and-managing-plugins"
 
 
@@ -61,12 +62,18 @@ def check(ctx, as_json):
         row.update(status="unchecked", upstream_commit=None, error=None)
         if source := row["source"]:
             ref = source["ref"]
-            if ref not in refs:
+            short_commit = (
+                source["commit"]
+                if _is_short_commit_ref(ref, source["commit"])
+                else None
+            )
+            cache_key = (ref, short_commit)
+            if cache_key not in refs:
                 try:
-                    refs[ref] = _contrib_head(ref)
+                    refs[cache_key] = _contrib_head(ref, short_commit)
                 except ReleaseLookupError as exc:
-                    refs[ref] = str(exc)
-            outcome = refs[ref]
+                    refs[cache_key] = str(exc)
+            outcome = refs[cache_key]
             if isinstance(outcome, str):
                 row.update(status="unknown", error=outcome)
             else:
@@ -159,7 +166,17 @@ def _contrib_source(dist):
     )
 
 
-def _contrib_head(ref):
+def _is_short_commit_ref(ref, installed_commit):
+    return (
+        ref is not None
+        and installed_commit is not None
+        and not ref.startswith("refs/heads/")
+        and bool(_SHORT_SHA.fullmatch(ref))
+        and installed_commit.startswith(ref.lower())
+    )
+
+
+def _contrib_head(ref, installed_commit=None):
     if ref is not None and _SHA.fullmatch(ref):
         return True, None
     if ref is not None:
@@ -178,9 +195,14 @@ def _contrib_head(ref):
                     "GitHub returned an invalid Contrib tag response."
                 )
         branch = ref.removeprefix("refs/heads/")
+        short_pin = _is_short_commit_ref(ref, installed_commit)
         branch_result = github_json(
-            CONTRIB_REPOSITORY, f'git/ref/heads/{quote(branch, safe="")}'
+            CONTRIB_REPOSITORY,
+            f'git/ref/heads/{quote(branch, safe="")}',
+            missing_ok=short_pin,
         )
+        if branch_result is None and short_pin:
+            return True, None
         obj = (
             branch_result.get("object")
             if isinstance(branch_result, dict)

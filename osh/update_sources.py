@@ -1,6 +1,7 @@
 """Bounded read-only access to public GitHub metadata for Osh."""
 
 import json
+import sys
 from http.client import HTTPException
 from importlib import metadata
 from pathlib import Path
@@ -66,6 +67,22 @@ def release_report(installed_version):
     return result
 
 
+def pipx_main_package(prefix=None):
+    """Return ``main_package`` from *prefix*'s ``pipx_metadata.json``, or None."""
+    metadata_path = Path(prefix or sys.prefix).resolve() / "pipx_metadata.json"
+    if not metadata_path.exists():
+        return None
+    saved = json.loads(metadata_path.read_text(encoding="utf-8"))["main_package"]
+    if not isinstance(saved, dict):
+        raise ValueError("Invalid pipx_metadata.json")
+    return saved
+
+
+def is_pipx_pinned(saved):
+    """Return True when a pipx ``main_package`` record marks the package pinned."""
+    return saved.get("pinned", False) is not False
+
+
 def tracks_stable_release(installed_version):
     """Check that the running package tracks the official GitHub latest ref."""
     try:
@@ -75,7 +92,7 @@ def tracks_stable_release(installed_version):
         dist = metadata.distribution("osh")
         provenance = direct_url(dist)
         vcs = provenance.get("vcs_info")
-        return (
+        if not (
             isinstance(vcs, dict)
             and vcs.get("vcs") == "git"
             and vcs.get("requested_revision") == "latest"
@@ -84,8 +101,11 @@ def tracks_stable_release(installed_version):
             and not provenance.get("subdirectory")
             and dist.locate_file("osh/__init__.py").resolve()
             == Path(__file__).with_name("__init__.py").resolve()
-        )
-    except (OSError, ValueError, TypeError, metadata.PackageNotFoundError):
+        ):
+            return False
+        saved = pipx_main_package()
+        return saved is None or not is_pipx_pinned(saved)
+    except (OSError, ValueError, KeyError, TypeError, metadata.PackageNotFoundError):
         return False
 
 

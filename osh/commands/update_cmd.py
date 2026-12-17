@@ -1,6 +1,5 @@
 """`osh update` — check for a release or upgrade a supported pipx install."""
 
-import json
 import shlex
 import shutil
 import subprocess
@@ -10,11 +9,13 @@ from pathlib import Path
 import click
 from packaging.version import InvalidVersion, Version
 
-from .. import __version__, echo
+from .. import __version__, echo, update_check
 from ..cli_utils import emit_json, require_input, stdin_is_tty
 from ..config import save_user_preference
 from ..update_sources import (
+    is_pipx_pinned,
     is_stable_pipx_source,
+    pipx_main_package,
     release_report,
     tracks_stable_release,
 )
@@ -53,9 +54,7 @@ def update(ctx, check, as_json, dry_run, yes, auto_check):
         raise click.UsageError("Use only one of --check, --dry-run, or --yes.")
     result = release_report(__version__)
     if check:
-        from ..update_check import record_explicit_check
-
-        record_explicit_check(result)
+        update_check.record_explicit_check(result)
     if as_json:
         emit_json(result)
     elif result["error"]:
@@ -103,14 +102,13 @@ def _upgrade_command():
         prefix = Path(sys.prefix).resolve()
         if not venvs.is_absolute() or (venvs / "osh").resolve() != prefix:
             raise ValueError
-        saved = json.loads((prefix / "pipx_metadata.json").read_text(encoding="utf-8"))[
-            "main_package"
-        ]
+        saved = pipx_main_package(prefix)
         if (
-            saved["package"] != "osh"
+            saved is None
+            or saved["package"] != "osh"
             or not is_stable_pipx_source(saved["package_or_url"])
             or saved.get("pip_args") != []
-            or saved.get("pinned", False) is not False
+            or is_pipx_pinned(saved)
             or saved.get("suffix", "")
         ):
             raise ValueError
