@@ -15,7 +15,7 @@ import sys
 
 import click
 
-from .. import echo
+from .. import echo, update_check
 from ..cli_utils import format_runtimes_section, handler_command
 from ..common import find_project_root, get_odoo_port, has_arg, odoo_http_port
 from ..config import get_user_preference
@@ -126,6 +126,8 @@ class OdooRun(CommandHandler):
     @click.argument("extra_args", nargs=-1, type=click.UNPROCESSED)
     def run(self):
         self.base = find_project_root(required=True)
+        if not self.dry_run and not self.extra_args:
+            update_check.maybe_check()
         self.runtime = resolve_runtime(self.base)
         self.diagnostics = check_run_diagnostics(
             self.base, self.runtime, self.ctx, compose_file=self.compose_file

@@ -208,6 +208,8 @@ def main(ctx, silent, verbose, debug, no_input, directories):  # noqa: D401
                 ("exec", "Open a runtime shell or run a command."),
                 ("db", "Find and manage the branch database."),
                 ("env", "Set up, inspect, or stop the environment."),
+                ("update --check", "Check for a new Osh release."),
+                ("plug", "List and check installed plugins."),
             ],
         )
 
@@ -328,6 +330,8 @@ _COMMAND_ORDER = [
     "db",
     "backup",
     "config",
+    "update",
+    "plug",
 ]
 
 _ordered = {

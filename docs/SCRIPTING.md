@@ -61,10 +61,23 @@ parses cleanly:
   environment (roots, runtime, Odoo version/edition, database, config
   paths, interpreter) in one call
 - `osh init extra-addons list --json` — registered addon paths
+- `osh update --check --json` — installed/latest versions, release URL,
+  and `status` (`available`, `current`, `ahead`, `unknown`); the command
+  exits 1 when the check itself fails
+- `osh plug list --json` / `osh plug check --json` — installed plugin
+  packages; `check` adds `status`, `upstream_commit`, and `error` per
+  package and exits 1 if any remote check fails
 
 `osh -C DIR` (repeatable, like `git -C`) runs any command as if invoked
 from another directory — useful when the caller knows the project path
 but is not inside it.
+
+Recurring release notices (`osh update --auto-check on`) are strictly
+interactive: only bare `osh odoo` and `osh exec` launches on a TTY check
+for a newer stable release, at most once every five days, announced on
+stderr. `--json`, `--silent`, `--no-input`/`OSH_NO_INPUT`, `--dry-run`,
+`--help`, `--version`, and any forwarded command arguments skip the
+check entirely — scripted output never gains notices or delays.
 
 ## Interactive prompts
 

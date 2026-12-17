@@ -60,6 +60,17 @@ pipx upgrade osh
 # or: pipx install --force git+https://github.com/dreispt/osh@latest
 ```
 
+`osh update --check` reports the latest release without installing anything;
+on a supported pipx install, `osh update` runs the upgrade for you.
+
+On Linux and macOS, installs tracking the official GitHub `@latest` ref
+can opt in with `osh update --auto-check on` (`off` disables). An
+interactive `osh odoo` or `osh exec` launch starts a background check
+when five days have passed since the last attempt. A later launch shows
+one notice per newer release on stderr. Scripts, `--json`, `--silent`,
+`--no-input`, dry runs, and forwarded commands never trigger or display
+these checks.
+
 On an existing project directory initialize the osh run environment
 and then start Odoo:
 
@@ -109,6 +120,8 @@ full session.
 | `osh db`                           | List, show, set, copy, drop, exec, or unset project databases                                                      |
 | `osh db backup` / `osh db restore` | Fetch or dump backups, restore and neutralize them; `osh db backups`, `osh db remote` manage the cache and sources |
 | `osh config`                       | View or change osh settings for this project                                                                       |
+| `osh update --check`               | Check for a newer stable release; `osh update` upgrades a verified pipx install                                    |
+| `osh plug`                         | Show plugin commands and installation guidance                                                                     |
 
 `osh --help` always reflects what's actually installed — core commands,
 bundled plugins, and pip-installed plugins listed together.
@@ -163,6 +176,10 @@ pipx inject osh git+https://github.com/dreispt/osh-contrib
 ```
 
 (If `osh` was installed with plain `pip`, use `pip install` instead.)
+
+`osh plug list` inventories installed plugin packages offline and
+`osh plug check` compares their known sources — there is no
+`osh plug install`; use the installers above.
 
 Highlights include:
 

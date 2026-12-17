@@ -10,11 +10,10 @@ shipped changes. See the [changelog](CHANGELOG.md) for release history.
   `osh db show`, approval before replacing a shared filestore, and
   cleanup of failed or abandoned staging. See the
   [database safety spec](specs/db-target-safety.md).
-- **Osh updates and plugin inventory (feature branch).**
-  `feature/osh-updates` contains stable release checks, installer-backed
-  upgrades, opt-in update notices, and `osh plug` inventory and checks.
-  The work is not merged or released. See the
-  [Osh updates draft](specs/osh-updates.md).
+- **Osh updates and plugin inventory (unreleased).** Stable release
+  checks, installer-backed upgrades, opt-in update notices, and
+  `osh plug` inventory and checks. See the
+  [Osh updates spec](specs/osh-updates.md).
 
 ## Open Proposals
 

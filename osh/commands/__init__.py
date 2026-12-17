@@ -10,9 +10,11 @@ from . import (
     env_cmd,
     init_cmd,
     odoo_cmd,
+    plug_cmd,
     shell_cmd,
     skill_cmd,
     stop_cmd,
+    update_cmd,
 )
 
 COMMANDS = [
@@ -23,6 +25,8 @@ COMMANDS = [
     shell_cmd.exec_cmd,
     db_cmd.db,
     config_cmd.config,
+    update_cmd.update,
+    plug_cmd.plug,
     skill_cmd.skill,
 ]
 

@@ -28,6 +28,7 @@ classifiers = [
 ]
 dependencies = [
     "click>=8.1",
+    "packaging>=21",
     'tomli>=1.2.0; python_version<"3.11"',
     # Uncomment the following line when you are ready to connect to an actual server
     # "odoorpc>=0.12",

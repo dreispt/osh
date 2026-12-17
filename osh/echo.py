@@ -49,6 +49,11 @@ def reset_cache():
     _cached_echo = None
 
 
+def is_silent():
+    """Return whether the active output level suppresses notices."""
+    return _get_cached_echo().level == "silent"
+
+
 # Top-level convenience functions that use cached Echo instance
 def error(message, err=True):
     """Log an error message."""

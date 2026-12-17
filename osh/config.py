@@ -103,24 +103,42 @@ def _load_toml(path):
     return data if isinstance(data, dict) else {}
 
 
+def _toml_header_section(stripped):
+    """If *stripped* is a TOML table header, return ``(True, section)``."""
+    if not stripped.startswith("["):
+        return False, None
+    try:
+        parsed = tomllib.loads(stripped)
+    except ValueError:
+        return False, None
+    if stripped.startswith("[["):
+        return True, None
+    parts = []
+    cur = parsed
+    while isinstance(cur, dict) and len(cur) == 1:
+        k, v = next(iter(cur.items()))
+        parts.append(k)
+        cur = v
+    return True, ".".join(parts) if parts and cur == {} else None
+
+
 def _find_toml_section_key(lines, section, key):
     """Return ``(key_line, section_start)`` for *key* inside *section*."""
     in_section = False
     section_start = None
     key_pattern = re.compile(rf'^\s*(?:"{re.escape(key)}"|{re.escape(key)})\s*=.*$')
-    section_header = f"[{_format_toml_section(section)}]"
     for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped == section_header:
-            in_section = True
-            section_start = i
-            continue
-        if in_section and stripped.startswith("[") and stripped.endswith("]"):
-            in_section = False
+        is_header, header_section = _toml_header_section(line.strip())
+        if is_header:
+            if header_section == section:
+                in_section = True
+                section_start = i
+            else:
+                in_section = False
             continue
         if in_section and key_pattern.match(line):
             return i, section_start
-    return None, section_start if in_section else None
+    return None, section_start
 
 
 def _insert_after_section_header(lines, section_start, new_line):
