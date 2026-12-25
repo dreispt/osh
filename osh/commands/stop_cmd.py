@@ -181,25 +181,8 @@ class Stop(CommandHandler):
         if port is None:
             return
         # The active runtime's own view is skipped — its
-        # ``stop(dry_run=True)`` already reported it. Runtimes implement
-        # ``port_holder_entries`` (structured) or the legacy
-        # ``port_holders`` text hook; rendered lines always come from
-        # ``port_holders``, whose base implementation formats the
-        # entries. Implementations deduplicate by function so subclasses
-        # sharing one (``venv`` inherits ``host``'s) report once.
-        seen_entries = {type(runtime).port_holder_entries}
-        seen_holders = {type(runtime).port_holders}
-        lines = []
-        for runtime_cls in load_runtimes().values():
-            entries_impl = runtime_cls.port_holder_entries
-            holders_impl = runtime_cls.port_holders
-            if entries_impl not in seen_entries:
-                seen_entries.add(entries_impl)
-            elif holders_impl not in seen_holders:
-                seen_holders.add(holders_impl)
-            else:
-                continue
-            lines.extend(runtime_cls().port_holders(self.ctx, port, base))
+        # ``stop(dry_run=True)`` already reported it.
+        lines = port_holder_lines(self.ctx, port, base, skip=runtime)
         if lines:
             echo.info(f"Port {port} is also held by:")
             for line in lines:
@@ -287,6 +270,33 @@ class Stop(CommandHandler):
                     else f"applies to the '{runtime_cls.name}' runtime"
                 )
                 echo.warning(f"{long_flag(param)} {hint}; ignored.")
+
+
+def port_holder_lines(ctx, port, base, *, skip=None):
+    """Return the ``osh stop --list`` report lines for holders of *port*.
+
+    Every installed runtime is asked, so the report names holders the
+    project's own runtime cannot see. *skip* is a runtime whose view the
+    caller already reported. Runtimes implement ``port_holder_entries``
+    (structured) or the legacy ``port_holders`` text hook; rendered lines
+    always come from ``port_holders``, whose base implementation formats
+    the entries. Implementations deduplicate by function so subclasses
+    sharing one (``venv`` inherits ``host``'s) report once.
+    """
+    seen_entries = {type(skip).port_holder_entries} if skip else set()
+    seen_holders = {type(skip).port_holders} if skip else set()
+    lines = []
+    for runtime_cls in load_runtimes().values():
+        entries_impl = runtime_cls.port_holder_entries
+        holders_impl = runtime_cls.port_holders
+        if entries_impl not in seen_entries:
+            seen_entries.add(entries_impl)
+        elif holders_impl not in seen_holders:
+            seen_holders.add(holders_impl)
+        else:
+            continue
+        lines.extend(runtime_cls().port_holders(ctx, port, base))
+    return lines
 
 
 stop = handler_command("stop", Stop)

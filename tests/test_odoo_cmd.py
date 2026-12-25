@@ -1,5 +1,7 @@
 """Tests for ``osh odoo`` command assembly."""
 
+import os
+
 import pytest
 from click.testing import CliRunner
 
@@ -395,7 +397,7 @@ def test_odoo_explicit_db_does_not_record_last_db(
     assert get_last_db(tmp_project) is None
 
 
-def test_odoo_port_in_use_points_at_stop_list(
+def test_odoo_port_in_use_names_the_holder(
     tmp_project,
     monkeypatch,
     fake_odoo_executable,
@@ -404,15 +406,18 @@ def test_odoo_port_in_use_points_at_stop_list(
     capture_execvp,
     held_port,
 ):
-    """A busy HTTP port fails fast and points at ``osh stop``."""
+    """A busy HTTP port fails fast, names the process holding it, and
+    points at ``osh stop`` — no second command needed to find the culprit.
+    """
     monkeypatch.chdir(tmp_project)
     port = held_port()
     result = CliRunner().invoke(odoo, ["--http-port", str(port)])
 
     assert result.exit_code != 0
-    assert f"Port {port} is already in use" in result.output
+    assert f"Port {port} is already in use by:" in result.output
+    assert f"(pid {os.getpid()})" in result.output
+    assert "not an Odoo process" in result.output
     assert f"osh stop -p {port}" in result.output
-    assert "--list" in result.output
     assert capture_execvp == []
 
 
