@@ -203,7 +203,7 @@ def test_update_sources_repairs_legacy_cache_origin(
 
     Osh briefly created central source caches under ``~/.utils.cache/osh``.
     After the cache path was fixed, existing managed clones still had that
-    legacy cache as their origin. ``osh init --update-sources`` refreshed only
+    legacy cache as their origin. ``osh env update`` refreshed only
     the new ``~/.cache/osh`` cache, then resolved branch tips through the
     stale legacy cache, so upstream commits never reached those clones.
     """
@@ -256,7 +256,7 @@ def test_update_sources_repairs_legacy_cache_origin(
     pushed = _git_out(work, "rev-parse", "HEAD")
     monkeypatch.chdir(tmp_project)
 
-    result = CliRunner().invoke(main, ["init", "--update-sources"])
+    result = CliRunner().invoke(main, ["env", "update"])
 
     assert result.exit_code == 0, result.output
     assert re.search(

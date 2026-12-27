@@ -78,21 +78,22 @@ def test_env_lifecycle_reuses_setup_and_inspection(in_project, monkeypatch):
         "--odoo-command",
         "custom-odoo",
     ]
-    canonical = runner.invoke(main, setup)
+    shortcut = runner.invoke(main, setup)
     alias = runner.invoke(main, ["env", *setup])
-    assert canonical.exit_code == alias.exit_code == 0, alias.output
-    assert alias.output == canonical.output
+    assert shortcut.exit_code == alias.exit_code == 0, alias.output
+    # The shortcut output is the canonical output plus its Running line.
+    assert shortcut.output == "Running osh env init\n" + alias.output
     assert "Dry run" in alias.output
 
     monkeypatch.setattr(
         "osh.commands.init_info_cmd.database_exists",
         lambda *a, **kw: None,
     )
-    canonical = runner.invoke(main, ["init", "info", "--json"])
+    shortcut = runner.invoke(main, ["init", "info", "--json"])
     alias = runner.invoke(main, ["env", "info", "--json"])
-    assert canonical.exit_code == alias.exit_code == 0, alias.output
+    assert shortcut.exit_code == alias.exit_code == 0, alias.output
     facts = json.loads(alias.output)
-    assert facts == json.loads(canonical.output)
+    assert facts == json.loads(shortcut.output)
     assert facts["project"] == str(in_project)
 
 
