@@ -13,6 +13,7 @@ from . import __version__, cli_utils, echo
 from .cli_utils import NaturalOrderGroup
 from .commands import COMMANDS
 from .commands.init_cmd import init_setup_example
+from .commands.shortcuts import ShortcutCommand, ShortcutGroup
 from .utils.plugin_loader import (
     declared_meta,
     load_group_commands,
@@ -137,12 +138,13 @@ def main(ctx, silent, verbose, debug, no_input, directories):  # noqa: D401
 
     Usage: osh [--silent | --verbose | --debug] [-C DIR] <command> [args]
 
-    Use `osh init <runtime> <version>` to set up or `osh init info` to
+    Use `osh env init <runtime> <version>` to set up or `osh env info` to
     inspect the project. Use `osh exec` to enter the runtime environment
     or run any command inside it. Use `osh odoo` to run Odoo in that
-    environment, and `osh stop` to stop what the runtime left running.
+    environment, and `osh env stop` to stop what the runtime left running.
 
-    Use `osh env` to find setup, inspection, and teardown in one place.
+    `osh init` and `osh stop` remain as shortcuts — they run the `osh env`
+    command and say so. `osh env update` refreshes sources and the runtime.
 
     Every command and subcommand has its own `--help`; commands that
     change something usually accept `--dry-run` to show what they would
@@ -215,6 +217,26 @@ def main(ctx, silent, verbose, debug, no_input, directories):  # noqa: D401
 # Register all sub-commands from the dedicated package
 for _cmd in COMMANDS:
     main.add_command(_cmd)
+
+# `osh init` and `osh stop` are permanent shortcuts for `osh env init`
+# and `osh env stop`: same commands, plus a `Running osh env ...` line.
+_env = main.commands["env"]
+main.commands["init"] = ShortcutGroup(
+    _env.commands["init"],
+    "osh env init",
+    member_displays={
+        "info": "osh env info",
+        "extra-addons": (
+            "osh env extra-addons",
+            {
+                "add": "osh env add",
+                "remove": "osh env remove",
+                "list": "osh env list",
+            },
+        ),
+    },
+)
+main.commands["stop"] = ShortcutCommand(_env.commands["stop"], "osh env stop")
 
 
 def _register_plugin_command(group, cmd, source, qualified):
