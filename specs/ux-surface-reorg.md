@@ -267,15 +267,29 @@ deprecated before this reorg and is unaffected._
       (2026-12-24).
 - [x] Keep `osh apps`, and make `osh init` / `osh stop` permanent
       shortcuts with a "Running" info line (2026-12-24).
-- [ ] Pin the target tree in acceptance tests (discovery output, shortcut
-      info line, exit codes) before implementation.
-- [ ] Add `osh env add` / `remove` / `list` and `osh env update`.
-- [ ] Remove `--update-sources`, `--ref`, `--date`, and `--force` from
-      `osh env init`, with a usage error that points to `osh env update`.
-- [ ] Support abbreviated shas in `--ref` (branch/tag names win,
-      ambiguity is an error, dry run fetches nothing).
-- [ ] Add a timestamp example to the `--date` help.
-- [ ] Make pin and `SOURCE` validation errors exit 2.
-- [ ] Make `osh init` and `osh stop` shortcuts that print
-      `Running osh env …` before running the canonical command.
-- [ ] Update the bundled agent skill, `osh --help` discovery, and docs.
+- [x] Pin the target tree in acceptance tests (discovery output, shortcut
+      info line, exit codes) before implementation (2026-12-26 —
+      `tests/test_env_cmd.py`, written failing first).
+- [x] Add `osh env add` / `remove` / `list` and `osh env update`
+      (2026-12-26 — `env_cmd.py`, `env_update_cmd.py`; runtime refresh
+      re-runs init for the active runtime).
+- [x] Remove `--update-sources`, `--ref`, `--date`, and `--force` from
+      `osh env init`, with a usage error that points to `osh env update`
+      (2026-12-26 — `_RemovedInitOption` parses then errors, hidden from
+      help, merged into runtime subcommands too).
+- [x] Support abbreviated shas in `--ref` (branch/tag names win,
+      ambiguity is an error, dry run fetches nothing) (2026-12-26 —
+      `_resolve_short_sha` deepens the tracked branch via
+      `_rev_list_prefix` on FETCH_HEAD).
+- [x] Add a timestamp example to the `--date` help (2026-12-26).
+- [x] Make pin and `SOURCE` validation errors exit 2 (2026-12-26 —
+      `UsageError` in `_add_source_pin` and `EnvUpdate._select_sources`;
+      resolution/network failures stay `ClickException` exit 1).
+- [x] Make `osh init` and `osh stop` shortcuts that print
+      `Running osh env …` before running the canonical command
+      (2026-12-26 — `commands/shortcuts.py`; suppressed by `--silent`,
+      JSON output, and `--help`; stderr only).
+- [x] Update the bundled agent skill, `osh --help` discovery, and docs
+      (2026-12-26 — `SKILL.md`, `cli.py` epilog, `INIT.md`,
+      `GETTING-STARTED.md`, `VENV.md`, `SCRIPTING.md`, `README.md`,
+      stale-environment hint in `runtimes.py`).
