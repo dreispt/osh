@@ -31,8 +31,11 @@ assuming a command exists or guessing its flags:
   the instructions here look stale
 - Bare `osh`, `osh init`, and `osh db` — short command overviews; use
   explicit setup arguments to initialize a project.
-- `osh env` — lifecycle overview; use `osh env info` to inspect and
-  `osh env stop --list` to preview teardown.
+- `osh env` — the project environment lifecycle: `osh env init` sets up,
+  `osh env info` inspects, `osh env update` refreshes sources and the
+  runtime, `osh env add`/`remove`/`list` manage extra addon directories,
+  `osh env stop --list` previews teardown. `osh init` and `osh stop` are
+  shortcuts that print the `osh env` command they run.
 
 Commands that change something usually accept `--dry-run` to print the
 assembled action without performing it; `--verbose` shows the commands
@@ -49,7 +52,7 @@ and diagnose instead of guessing.
    a command that would ask exits with code 3, distinct from 1 (error)
    and 2 (usage), so you know to supply the missing input or flags.
 2. **Machine-readable output.** Read-only commands offer `--json` —
-   check `--help` for which ones in your version. `osh init info`
+   check `--help` for which ones in your version. `osh env info`
    reports the resolved environment (roots, runtime, version,
    database, config paths, interpreter) in one call — use it as the
    readiness check — and `osh -C DIR` runs any command from another
@@ -68,7 +71,7 @@ and diagnose instead of guessing.
    Odoo series supports; old Odoo may also need the `pip` installer for
    source packages that `uv` cannot extract. Both are selectable at init.
 7. **Stale-environment warnings** mean the environment predates config or
-   source changes — re-running the runtime's init refreshes it.
+   source changes — run `osh env update` to refresh it.
 
 ## Databases follow branches — give each branch its own copy
 
@@ -109,7 +112,7 @@ and diagnose instead of guessing.
 
 ## Typical assignment flow
 
-1. Run `osh init info` — it reports whether `.osh/` exists and
+1. Run `osh env info` — it reports whether `.osh/` exists and
    resolves runtime, version and database in one call; initialize the
    project and a runtime only when it is missing.
 2. Preview what would run (`--dry-run`), then run the environment or the

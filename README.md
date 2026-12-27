@@ -83,8 +83,8 @@ osh odoo
 No need to remember the target database or config file: the database name
 is detected from the current git branch and the addons paths are
 auto-discovered. `osh init` is safe to re-run at any time — see
-[docs/INIT.md](docs/INIT.md) for the full story, including `osh init
-extra-addons` and the runtime subcommands.
+[docs/INIT.md](docs/INIT.md) for the full story, including `osh env
+add`/`remove`/`list` and the runtime subcommands.
 
 To restore a real database into the project: `osh db backup <source>`
 downloads a backup from a file or an Odoo database manager URL and

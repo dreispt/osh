@@ -63,7 +63,7 @@ osh odoo
 ```
 
 The full story — options, editions, the host runtime, and
-`osh init extra-addons` — is in [INIT.md](INIT.md), with a guide per
+`osh env add`/`remove`/`list` — is in [INIT.md](INIT.md), with a guide per
 runtime: [venv](VENV.md), [docker](DOCKER.md), [doodba](DOODBA.md).
 
 ## Your database follows your branch
@@ -216,7 +216,7 @@ right away (`--filestore copy` for an independent copy,
 puts their parents on the generated `addons_path` — nested duplicates are
 skipped. Repositories outside the project's scope (an OCA checkout, a
 customer repo) are registered once with
-[`osh init extra-addons`](INIT.md#osh-init-extra-addons) and appended.
+[`osh env add`](INIT.md#osh-env-add--remove--list) and appended.
 
 The generated Odoo config lives at `.osh/odoo.conf` — hackable, and
 regenerated; an `.odoorc` at the project root seeds it during init.
@@ -249,7 +249,7 @@ Your code, `.venv/`, and existing Odoo checkouts are untouched.
 
 ## Where to next
 
-- [INIT.md](INIT.md) — `osh init` options, editions, `extra-addons`, the
+- [INIT.md](INIT.md) — `osh init` options, editions, `osh env add`/`remove`/`list`, the
   `host` runtime
 - [VENV.md](VENV.md) · [DOCKER.md](DOCKER.md) · [DOODBA.md](DOODBA.md) —
   the runtime guides

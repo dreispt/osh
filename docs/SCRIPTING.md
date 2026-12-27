@@ -60,7 +60,7 @@ parses cleanly:
 - `osh init info [--json]` (`osh env info --json`) — the resolved
   environment (roots, runtime, Odoo version/edition, database, config
   paths, interpreter) in one call
-- `osh init extra-addons list --json` — registered addon paths
+- `osh env list --json` — registered addon paths
 
 `osh -C DIR` (repeatable, like `git -C`) runs any command as if invoked
 from another directory — useful when the caller knows the project path
