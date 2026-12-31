@@ -73,6 +73,23 @@ This supersedes the unconditional early refusal without the flag.
 
 - [x] Cover interactive approval, refusal, disabled input, and a new link after approval.
 
+### Database-only Refresh (2026-12-28)
+
+For `.dump`, `.sql`, and `.sql.gz` replacements, this supersedes filestore
+rotation and the requirement for a replacement directory. ZIP restore
+safety rules stay unchanged.
+
+- Warn before import: the incoming database will use the existing filestore
+  as-is, so some attachment references may not resolve. Existing filestore
+  links stay intact, and the recovery database gets no separate filestore.
+- Use the normal default-no database replacement confirmation. `--force`
+  authorizes non-interactive replacement but does not suppress the warning.
+  Declining leaves the database untouched and creates no staging database.
+- Dry runs describe the same behavior without asking or importing.
+- Keep the existing cutover lock and transactional database rename. Do not
+  move either filestore path or require `--allow-linked-filestore`, even if
+  another database links to the target.
+
 ### Restore Staging Cleanup (2026-12-16)
 
 **Status:** Implemented (not yet shipped)

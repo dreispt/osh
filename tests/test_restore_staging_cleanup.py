@@ -366,6 +366,57 @@ def test_zip_restore_refuses_to_replace_shared_store_without_database(
     assert (link / "p.txt").read_text() == f"payload-{TARGET_DB}"
 
 
+@pytest.mark.parametrize("choice", ["accept", "decline", "force", "preview"])
+def test_database_only_refresh_keeps_shared_filestore(
+    pg_env, monkeypatch, tmp_path, choice
+):
+    """Refreshing a database from SQL leaves shared attachments in place."""
+    _seed_target(pg_env)
+    target_store = pg_env.filestore / TARGET_DB
+    linked_store = pg_env.filestore / "linked-copy"
+    linked_store.symlink_to(TARGET_DB, target_is_directory=True)
+    dump = tmp_path / "backup.sql"
+    dump.write_text("SELECT 1;\n")
+    imported = []
+
+    def import_sql(base, dump_path, db_name, *, dry_run=False, **kwargs):
+        if not dry_run:
+            imported.append(db_name)
+
+    monkeypatch.setattr("osh.plugins.osh_backup.restore_ops.restore_dump", import_sql)
+    interactive = choice in ("accept", "decline")
+    monkeypatch.setattr("osh.cli_utils.stdin_is_tty", lambda: interactive)
+    args = ["db", "restore", str(dump), "--no-neutralize"]
+    if choice == "force":
+        args.append("--force")
+    elif choice == "preview":
+        args.append("--dry-run")
+    result = CliRunner().invoke(
+        main,
+        args,
+        input={"accept": "y\n", "decline": "n\n"}.get(choice),
+        env={"OSH_NO_INPUT": "0" if interactive else "1"},
+    )
+    assert result.exit_code == (1 if choice == "decline" else 0), result.output
+    assert "existing filestore" in result.output
+    assert "attachments" in result.output
+    assert result.output.count("[y/N]") == int(interactive)
+    assert (target_store / "p.txt").read_text() == f"payload-{TARGET_DB}"
+    assert linked_store.readlink() == Path(TARGET_DB)
+    assert (linked_store / "p.txt").read_text() == f"payload-{TARGET_DB}"
+    assert not list(pg_env.filestore.glob("osh-recovery-*"))
+    assert not pg_env.dropped
+    if choice in ("accept", "force"):
+        (stage,) = imported
+        ((target, promoted, recovery),) = pg_env.promotions
+        assert (target, promoted) == (TARGET_DB, stage)
+        assert recovery.startswith("osh-recovery-")
+        assert {TARGET_DB, recovery} <= pg_env.databases
+        assert stage not in pg_env.databases
+    else:
+        assert not imported and not pg_env.created and not pg_env.promotions
+
+
 def test_promotion_failure_keeps_staging_and_reports_names(
     pg_env, monkeypatch, tmp_path
 ):
