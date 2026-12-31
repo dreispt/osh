@@ -140,8 +140,11 @@ A replacement never destroys the live database in place: the backup is
 restored into a staging database, then promoted — the old database is
 renamed to a reported `osh-recovery-*` name (kept, never dropped) inside
 the same transaction that installs the staging database under the target
-name. Stop Odoo and other connections to the target before restoring
-over it; an open session blocks the rename. If a promotion is
+name. `.zip` backups rotate the filestore directories with the rename;
+`.dump`, `.sql` and `.sql.gz` backups carry no filestore, so the
+existing filestore and links to it stay in place and the recovery
+database gets no separate store. Stop Odoo and other connections to the
+target before restoring over it; an open session blocks the rename. If a promotion is
 interrupted, the staging and recovery names are logged — look for
 `osh-restore-*`/`osh-recovery-*` databases and matching filestore
 directories before retrying. If the restore into staging fails before
@@ -153,13 +156,17 @@ their name and a comment recording the restore target and origin, so
 the plain `osh db restore-cleanup` preview can attribute candidates on
 a shared PostgreSQL server.
 
-If other databases link to the target filestore, an interactive restore
-asks for approval before importing. Non-interactive restores need
-`--allow-linked-filestore`. The links stay in place and use the
-restored attachment files. The backup must supply a replacement
+If other databases link to the target filestore of a `.zip` restore, an
+interactive restore asks for approval before importing. Non-interactive
+restores need `--allow-linked-filestore`. The links stay in place and
+use the restored attachment files. The backup must supply a replacement
 filestore; attachments missing from it may no longer be available to
 linked databases. Stop Odoo for the linked databases as well as the
 target before cutover. `--force` does not bypass this approval.
+
+For a database-only restore, osh warns that attachment references may
+not match and asks for the usual database replacement confirmation.
+There is no separate approval for linked filestores.
 
 If the target database is absent but other filestores still link to it,
 restore the ZIP to a different database or make the linked copies

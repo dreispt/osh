@@ -351,6 +351,7 @@ def promote_restore(
     ctx=None,
     allow_linked_filestore=False,
     approved_filestore_links=(),
+    keep_filestore=False,
 ):
     """Swap the restored *staging* database into place as *target*.
 
@@ -358,7 +359,9 @@ def promote_restore(
     same transaction that renames *staging* to *target*, so a failed
     promotion leaves the live database untouched. Filestore directories
     rotate first — old target's to *recovery*'s, staging's to the
-    target's — using moves that never overwrite or delete.
+    target's — using moves that never overwrite or delete. When
+    *keep_filestore* is true, only the databases are renamed; the cutover
+    lock is still held.
 
     The target must be idle: stop Odoo and any other client connections
     before promoting — an open session blocks ``ALTER DATABASE ...
@@ -387,7 +390,7 @@ def promote_restore(
     filestore = filestore_path(base, target)
     target_path = PurePosixPath(filestore) if filestore is not None else None
     with _promotion_lock(ctx, base, target_path):
-        if target_path is not None:
+        if target_path is not None and not keep_filestore:
             _check_linked_filestores(
                 ctx,
                 base,
@@ -396,7 +399,15 @@ def promote_restore(
                 allow_linked_filestore=allow_linked_filestore,
                 approved_filestore_links=approved_filestore_links,
             )
-        _promote_locked(ctx, base, maintenance, target, staging, recovery, target_path)
+        _promote_locked(
+            ctx,
+            base,
+            maintenance,
+            target,
+            staging,
+            recovery,
+            None if keep_filestore else target_path,
+        )
 
 
 @contextlib.contextmanager

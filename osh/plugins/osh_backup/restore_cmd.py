@@ -28,6 +28,12 @@ from . import restore_ops, staging
 from .cache import list_cache
 from .remotes import newest_cache_for_remote, newest_cache_for_source
 
+DATABASE_ONLY_FILESTORE_WARNING = (
+    "The restored database will use the existing filestore and links "
+    "as-is. Some attachments may be unavailable; the recovery database "
+    "will not get a separate filestore."
+)
+
 
 # `osh db restore` handler — extensions subclass DbRestore and override
 # step methods, calling super(). Command state is on ``self``: ``ctx``,
@@ -74,13 +80,17 @@ class DbRestore(CommandHandler):
     For `.zip` backups, the filestore directory is copied into the configured
     Odoo `data_dir` under `filestore/<dbname>/`. If `data_dir` cannot be
     determined, `osh db restore` warns and continues without the filestore.
-    When replacing an existing database, the old filestore moves to the
-    recovery name's directory — it is archived, not shared with the
-    replacement.
+    When replacing an existing database with a `.zip` backup, the old
+    filestore moves to the recovery name's directory — it is archived, not
+    shared with the replacement. `.dump`, `.sql` and `.sql.gz` backups carry
+    no filestore: the restored database keeps using the existing filestore
+    and its links as-is, and a warning before confirmation notes that
+    attachment references may not match and the recovery database gets no
+    separate filestore.
 
-    When other filestores link to the target, interactive restores ask
-    before importing. Non-interactive restores require
-    --allow-linked-filestore. Cutover requires a replacement filestore
+    When other filestores link to a `.zip` restore's target, interactive
+    restores ask before importing. Non-interactive restores require
+    --allow-linked-filestore. ZIP cutover requires a replacement filestore
     directory. The links will use the restored files, and attachments
     absent from the backup may be unavailable. Stop Odoo for the linked
     databases as well as the target before cutover.
@@ -140,7 +150,7 @@ class DbRestore(CommandHandler):
     @click.option(
         "--allow-linked-filestore",
         is_flag=True,
-        help="Let existing filestore links use the restored files. Requires a replacement filestore when links exist.",
+        help="Let linked filestores use restored ZIP attachments. Requires a replacement filestore when links exist.",
     )
     @click.option(
         "--no-neutralize",
@@ -262,6 +272,12 @@ class DbRestore(CommandHandler):
                     f"'{self.db_name}' under an osh-recovery-* name.",
                     err=True,
                 )
+                if self.backup_fmt != "zip":
+                    echo.info(
+                        "Would keep the existing filestore in place. "
+                        f"{DATABASE_ONLY_FILESTORE_WARNING}",
+                        err=True,
+                    )
             elif exists is None:
                 echo.info(
                     f"Could not determine whether database '{self.db_name}' "
@@ -287,7 +303,9 @@ class DbRestore(CommandHandler):
             f"Replace existing database '{self.db_name}' with backup "
             f"'{self.dump_path}'?"
         )
-        if not self.allow_linked_filestore:
+        if self.backup_fmt != "zip":
+            echo.warning(DATABASE_ONLY_FILESTORE_WARNING, err=True)
+        elif not self.allow_linked_filestore:
             links = restore_ops.linked_restore_filestores(
                 self.base, self.db_name, ctx=self.ctx
             )
@@ -406,6 +424,7 @@ class DbRestore(CommandHandler):
                 ctx=self.ctx,
                 allow_linked_filestore=self.allow_linked_filestore,
                 approved_filestore_links=self.approved_filestore_links,
+                keep_filestore=self.backup_fmt != "zip",
             )
         except (Exception, KeyboardInterrupt):
             echo.warning(
