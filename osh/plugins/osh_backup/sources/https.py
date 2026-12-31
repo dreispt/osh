@@ -145,7 +145,6 @@ class HttpsSource(BackupSource):
             raise SourceError(
                 f"Failed to download backup from {self.endpoint}: {exc}"
             ) from exc
-        echo.info(f"Backup saved to {output}.", err=True)
 
     def _download(self, resp, output):
         total = resp.headers.get("Content-Length")

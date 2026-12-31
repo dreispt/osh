@@ -228,9 +228,7 @@ class DbGet(CommandHandler):
         self._backup_destination = output.parent
         final_result = output
         try:
-            with tempfile.TemporaryDirectory(
-                prefix=".osh-backup-", dir=output.parent
-            ) as tmp:
+            with tempfile.TemporaryDirectory(prefix=".tmp-", dir=output.parent) as tmp:
                 self.output_path = Path(tmp) / output.name
                 self.fetch()
                 if self.base is not None and output.is_relative_to(
