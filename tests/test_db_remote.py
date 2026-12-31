@@ -49,6 +49,15 @@ def test_remote_add_and_list(in_project):
     assert get_remotes(in_project) == {"prod": "db://proddb"}
 
 
+def test_remote_add_https_does_not_ask_for_format(in_project, monkeypatch):
+    """Saving a named URL does not ask for a format that would not be saved."""
+    monkeypatch.setattr("click.testing._NamedTextIOWrapper.isatty", lambda self: True)
+    url = "https://example.invalid?db=prod"
+    result = CliRunner().invoke(remote, ["add", "prod", url], env={"OSH_NO_INPUT": "1"})
+    assert result.exit_code == 0, result.output
+    assert resolve_remote(in_project, "prod") == url
+
+
 def test_remote_add_rejects_bad_source(in_project):
     result = CliRunner().invoke(remote, ["add", "prod", "not-a-source"])
     assert result.exit_code != 0

@@ -175,6 +175,53 @@ def test_download_https_posts_payload(in_project, monkeypatch):
     assert zip_file.read_bytes() == b"PK\x03\x04zip content"
 
 
+@pytest.mark.parametrize(
+    "command,query,fmt",
+    [("backup", "", "dump"), ("backup", "&format=zip", "sql"), ("get", "", "sql")],
+)
+def test_explicit_https_backup_format_skips_picker(
+    in_project, monkeypatch, command, query, fmt
+):
+    """A user who chooses a backup format is not asked to choose it again."""
+    from osh.plugins.osh_backup.backup_cmd import BackupGet
+
+    monkeypatch.setattr("click.testing._NamedTextIOWrapper.isatty", lambda self: True)
+
+    def unexpected_picker(*args, **kwargs):
+        pytest.fail("Backup format was already provided")
+
+    monkeypatch.setattr(
+        "osh.plugins.osh_backup.sources.https.choose", unexpected_picker
+    )
+    cli = handler_command(command, DbGet if command == "backup" else BackupGet)
+    result = CliRunner().invoke(
+        cli,
+        [
+            f"https://demo.odoo.com?db=prod{query}",
+            f"--format={fmt}",
+            "--master-password=secret",
+            "--dry-run",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert f"backup_format={fmt} " in result.output
+
+
+@pytest.mark.parametrize("format_args", [[], ["--format=sql"]])
+def test_https_backup_preview_needs_no_format_or_password(
+    in_project, monkeypatch, format_args
+):
+    """A preview can show the request without asking for input or credentials."""
+    monkeypatch.setattr("click.testing._NamedTextIOWrapper.isatty", lambda self: True)
+    result = CliRunner().invoke(
+        get,
+        ["https://example.invalid?db=prod", "--dry-run", *format_args],
+        env={"OSH_NO_INPUT": "1", "ODOO_MASTER_PASSWORD": None},
+    )
+    assert result.exit_code == 0, result.output
+    assert "backup_format=sql" in result.output
+
+
 def test_https_source_requires_db_name():
     """The HTTPS source rejects URLs without a ?db= query parameter."""
     with pytest.raises(SourceError, match="Database name is required"):

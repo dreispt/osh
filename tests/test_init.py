@@ -76,6 +76,36 @@ def _ensure_source(
 LOCAL_SOURCES = (Path(__file__).parent / "data" / "local_sources").resolve()
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_init_preview_plans_enterprise_source_without_asking(
+    tmp_project, tmp_path, explicit
+):
+    """A preview can show the detected source or the one explicitly selected."""
+    detected = tmp_project / "my-enterprise-checkout"
+    addon = detected / "web_enterprise"
+    addon.mkdir(parents=True)
+    (addon / "__manifest__.py").write_text("{}")
+    selected = tmp_path / "selected-enterprise"
+    selected.mkdir()
+    args = ["--enterprise-source", str(selected)] if explicit else []
+    result = CliRunner().invoke(
+        main,
+        [
+            "--no-input",
+            "init",
+            "venv",
+            "19.0",
+            str(tmp_project),
+            "--ee",
+            "--dry-run",
+            *args,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    expected = selected if explicit else detected
+    assert f"enterprise: symlink from {expected}" in result.output
+
+
 class TestFindLocalSources:
     """Detection against the checked-in trees in ``tests/data/local_sources``.
 
