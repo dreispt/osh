@@ -62,9 +62,9 @@ class ExtraAddons(CommandHandler):
         Examples:
 
         \b
-          osh init extra-addons add ~/src/payroll
-          osh init extra-addons add oca/payroll
-          osh init extra-addons add https://github.com/oca/payroll.git --branch 19.0
+          osh env add ~/src/payroll
+          osh env add oca/payroll
+          osh env add https://github.com/oca/payroll.git --branch 19.0
         """
         base = find_project_root(required=True)
         source_path = Path(self.source).expanduser()

@@ -1189,7 +1189,7 @@ class TestUpdateSources:
 
 
 class TestUpdateSourcesCli:
-    """``osh init --update-sources`` wiring."""
+    """``osh env update`` wiring."""
 
     def test_updates_project_sources(
         self, tmp_path, tmp_project, patch_cache, monkeypatch
@@ -1207,7 +1207,7 @@ class TestUpdateSourcesCli:
         pushed = _rev_parse(tmp_path / "odoo")
         monkeypatch.chdir(tmp_project)
 
-        result = CliRunner().invoke(main, ["init", "--update-sources"])
+        result = CliRunner().invoke(main, ["env", "update"])
 
         assert result.exit_code == 0, result.output
         assert _rev_parse(link) == pushed
@@ -1238,7 +1238,9 @@ class TestUpdateSourcesCli:
         pushed = _rev_parse(tmp_path / "odoo")
         monkeypatch.chdir(tmp_project)
 
-        result = CliRunner().invoke(main, ["init", "--date", "odoo=2026-10-10"])
+        result = CliRunner().invoke(
+            main, ["env", "update", "--date", "odoo=2026-10-10"]
+        )
 
         assert result.exit_code == 0, result.output
         assert _rev_parse(link) == pushed
@@ -1266,7 +1268,7 @@ class TestUpdateSourcesCli:
         monkeypatch.chdir(tmp_project)
         monkeypatch.setattr("osh.cli_utils.stdin_is_tty", lambda: True)
 
-        declined = CliRunner().invoke(main, ["init", "--update-sources"], input="n\n")
+        declined = CliRunner().invoke(main, ["env", "update"], input="n\n")
 
         assert declined.exit_code == 0, declined.output
         assert "Discard uncommitted changes" in declined.output
@@ -1275,7 +1277,7 @@ class TestUpdateSourcesCli:
 
         accepted = CliRunner().invoke(
             main,
-            ["init", "--update-sources", "--ref", f"odoo={pushed}"],
+            ["env", "update", "--ref", f"odoo={pushed}"],
             input="y\n",
         )
 
@@ -1297,7 +1299,7 @@ class TestUpdateSourcesCli:
         monkeypatch.chdir(tmp_project)
         monkeypatch.setenv("OSH_NO_INPUT", "1")
 
-        result = CliRunner().invoke(main, ["init", "--update-sources"])
+        result = CliRunner().invoke(main, ["env", "update"])
 
         assert result.exit_code == 3
         assert "interactive input" in result.output
@@ -1305,8 +1307,8 @@ class TestUpdateSourcesCli:
         assert (link / "README").read_text() == "dirty"
 
     def test_worktree_updates_env_root_clones(self, tmp_path, patch_cache, monkeypatch):
-        """``osh init --update-sources`` in a linked worktree does not fall
-        into the init flow — it updates the borrowed environment."""
+        """``osh env update`` in a linked worktree updates the borrowed
+        environment."""
         project, worktree = make_worktree_project(tmp_path)
         bare = make_bare_repo(tmp_path, "odoo")
         link = _install_source_plan(
@@ -1321,7 +1323,7 @@ class TestUpdateSourcesCli:
         pushed = _rev_parse(tmp_path / "odoo")
         monkeypatch.chdir(worktree)
 
-        result = CliRunner().invoke(main, ["init", "--update-sources"])
+        result = CliRunner().invoke(main, ["env", "update"])
 
         assert result.exit_code == 0, result.output
         assert _rev_parse(link) == pushed

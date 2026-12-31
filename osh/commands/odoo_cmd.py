@@ -35,6 +35,7 @@ from ..utils.plugin_loader import runtime_meta
 from ..utils.version import version_major
 from .helpers import check_run_diagnostics
 from .shell_cmd import parse_explicit_db, prepare_env_context
+from .stop_cmd import port_holder_lines
 
 
 class OdooRun(CommandHandler):
@@ -251,15 +252,16 @@ class OdooRun(CommandHandler):
         )
 
     def check_http_port(self):
-        """Fail fast with a helpful hint when the HTTP port is taken.
+        """Fail fast, naming the holder, when the HTTP port is taken.
 
         Otherwise Odoo starts up only to die with its plain "Address
-        already in use" — ``osh stop --list`` identifies the holder, so
-        pointing there saves the hunt. Only applies to runtimes that run
-        Odoo on the host (a container runtime publishes the port through
-        its stack, where a held port means a different problem), to
-        server runs, and when no explicit ``--config`` takes over. Runs
-        that never bind HTTP are skipped.
+        already in use". The error embeds the ``osh stop --list`` holder
+        report, so the user sees the culprit without running a second
+        command. Only applies to runtimes that run Odoo on the host (a
+        container runtime publishes the port through its stack, where a
+        held port means a different problem), to server runs, and when no
+        explicit ``--config`` takes over. Runs that never bind HTTP are
+        skipped.
         """
         if self.dry_run or self.has_subcommand or not self.runtime.host_executable:
             return
@@ -268,13 +270,21 @@ class OdooRun(CommandHandler):
         ):
             return
         port = self._resolved_http_port()
-        if port and _port_in_use(port):
-            raise click.ClickException(
-                f"Port {port} is already in use.\n"
-                f"Run 'osh stop -p {port}' to stop it ('--list' to see "
-                "what holds it), or pass --http-port=<port> to use "
-                "another one."
+        if not port or not _port_in_use(port):
+            return
+        holders = port_holder_lines(self.ctx, port, self.base)
+        if holders:
+            held = "".join(f"\n  {line}" for line in holders)
+            message = f"Port {port} is already in use by:{held}\n"
+        else:
+            message = (
+                f"Port {port} is already in use; the process holding it "
+                "could not be identified.\n"
             )
+        raise click.ClickException(
+            f"{message}Run 'osh stop -p {port}' to stop it, or pass "
+            "--http-port=<port> to use another one."
+        )
 
     def _resolved_http_port(self):
         """Return the port Odoo will bind, or None when HTTP is off."""

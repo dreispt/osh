@@ -10,13 +10,29 @@ shipped changes. See the [changelog](CHANGELOG.md) for release history.
   `osh db show`, approval before replacing a shared filestore, and
   cleanup of failed or abandoned staging. See the
   [database safety spec](specs/db-target-safety.md).
-- **Osh updates and plugin inventory (feature branch).**
-  `feature/osh-updates` contains stable release checks, installer-backed
-  upgrades, opt-in update notices, and `osh plug` inventory and checks.
-  The work is not merged or released. See the
-  [Osh updates draft](specs/osh-updates.md).
 
 ## Open Proposals
+
+### Command surface reorganization
+
+Make `osh env` the canonical home of the project environment's
+lifecycle. `osh env update [SOURCE...]` replaces
+`osh init --update-sources`, and `osh env add`/`remove`/`list` replace
+`osh init extra-addons`. `osh init` and `osh stop` stay as permanent
+shortcuts that print the `osh env` command they run. `osh apps`,
+`osh exec`, and `osh db` are unchanged. See the
+[reorg spec](specs/ux-surface-reorg.md).
+
+### `osh setup`: managing the osh installation (on hold)
+
+Group self-management under `osh setup`: `update`, `plugins`, and
+`skill`. `feature/osh-updates` implements release checks,
+installer-backed upgrades, opt-in update notices, and plugin inventory
+as top-level `osh update` and `osh plug`. That branch is held until it
+moves under `osh setup`, so it never ships commands that are deprecated
+right away. See the [`osh setup` spec](specs/osh-setup.md) for placement
+and naming, and the [Osh updates spec](specs/osh-updates.md) for
+behavior.
 
 ### Agent-friendly surface
 

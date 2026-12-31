@@ -129,7 +129,7 @@ def test_docker_runtime_diagnose_reports_container_state(docker_project):
 def test_docker_diagnose_warns_when_build_input_changes(
     docker_shared_project,
 ):
-    """A build-input edit after the image build prompts a re-init hint.
+    """A build-input edit after the image build prompts an ``osh env update`` hint.
 
     The shared fixture's ``app`` image was fingerprinted when its stack
     came up, so nothing is stale until a file it was built from changes —
@@ -138,10 +138,10 @@ def test_docker_diagnose_warns_when_build_input_changes(
     """
     runtime = DockerRuntime()
     warnings = runtime.diagnose(docker_shared_project, phase="run").warnings
-    assert not any("osh init docker" in w for w in warnings)
+    assert not any("osh env update" in w for w in warnings)
 
     dockerfile = docker_shared_project / "odoo" / "Dockerfile"
     dockerfile.write_text(dockerfile.read_text() + "# edited\n")
 
     warnings = runtime.diagnose(docker_shared_project, phase="run").warnings
-    assert any("osh init docker" in w for w in warnings)
+    assert any("osh env update" in w for w in warnings)

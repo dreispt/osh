@@ -43,8 +43,8 @@ central cache under `~/.cache/osh` shared across projects, so the second
 project on the same Odoo version initialises in seconds.
 
 The cache and the `.osh/` clones are snapshots — refresh them with
-`osh init --update-sources`, optionally pinned with `--ref`/`--date`
-(see [INIT.md](INIT.md#updating-odoo-sources)).
+`osh env update`, optionally pinned with `--ref`/`--date`
+(see [INIT.md](INIT.md#updating-odoo-sources----osh-env-update)).
 
 ### Choosing the installer
 

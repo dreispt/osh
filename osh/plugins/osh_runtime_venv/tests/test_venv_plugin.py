@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_diagnose_quiet_until_requirements_change_after_init(tmp_project):
-    """Editing requirements.txt after init prompts an ``osh init`` hint.
+    """Editing requirements.txt after init prompts an ``osh env update`` hint.
 
     Init fingerprints the requirement files it installed from; the check
     is silent until one of them changes.
@@ -37,11 +37,11 @@ def test_diagnose_quiet_until_requirements_change_after_init(tmp_project):
 
     runtime = VenvRuntime()
     warnings = runtime.diagnose(tmp_project, phase="run").warnings
-    assert not any("osh init venv" in w for w in warnings)
+    assert not any("osh env update" in w for w in warnings)
 
     requirements.write_text("pip\nwheel\n")
     warnings = runtime.diagnose(tmp_project, phase="run").warnings
-    assert any("osh init venv" in w for w in warnings)
+    assert any("osh env update" in w for w in warnings)
 
 
 def test_init_fingerprint_accepts_inputs_without_reinstall(tmp_project, monkeypatch):
@@ -68,7 +68,7 @@ def test_init_fingerprint_accepts_inputs_without_reinstall(tmp_project, monkeypa
 
     requirements.write_text("pip\nwheel\n")
     warnings = VenvRuntime().diagnose(tmp_project, phase="run").warnings
-    assert any("osh init venv" in w for w in warnings)
+    assert any("osh env update" in w for w in warnings)
 
     calls.clear()
     result = CliRunner().invoke(main, ["init", str(tmp_project), "--fingerprint"])
@@ -76,7 +76,7 @@ def test_init_fingerprint_accepts_inputs_without_reinstall(tmp_project, monkeypa
     assert not any("install" in call for call in calls)
 
     warnings = VenvRuntime().diagnose(tmp_project, phase="run").warnings
-    assert not any("osh init venv" in w for w in warnings)
+    assert not any("osh env update" in w for w in warnings)
 
 
 class TestInitCommand:

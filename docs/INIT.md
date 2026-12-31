@@ -122,19 +122,19 @@ osh init host --odoo-command 'odoo-bin --workers=2' \
 
 Both are recorded and reused by `osh odoo`, `osh exec` and `osh stop`.
 
-## `osh init extra-addons`
+## `osh env add` / `remove` / `list`
 
-`extra-addons` registers addon directories that live outside the
+`osh env add` registers addon directories that live outside the
 project's git-managed scope — an OCA repository the project modules
 depend on, a shared checkout, a customer repo — and appends them to the
 generated `addons_path`:
 
 ```bash
-osh init extra-addons add ~/src/payroll        # register a local checkout
-osh init extra-addons add oca/payroll          # GitHub shorthand, cloned into .osh/
-osh init extra-addons add <git-url> --name payroll --branch 19.0
-osh init extra-addons list                     # show registered paths
-osh init extra-addons remove payroll           # unregister
+osh env add ~/src/payroll        # register a local checkout
+osh env add oca/payroll          # GitHub shorthand, cloned into .osh/
+osh env add <git-url> --name payroll --branch 19.0
+osh env list                     # show registered paths
+osh env remove payroll           # unregister
 ```
 
 Git sources are shallow-cloned into `.osh/` on the project's Odoo version
@@ -157,19 +157,23 @@ Init is idempotent — safe to re-run at any time:
   own compose file is left untouched.
 - `--fingerprint` re-baselines the recorded build inputs without
   rebuilding, for when a stale-environment warning is a false positive.
-- `--update-sources` refreshes the Odoo sources — see below.
 
-## Updating Odoo sources
+## Updating Odoo sources — `osh env update`
 
 The shallow clones under `.osh/` and the shared cache under
 `~/.cache/osh/` are snapshots: init never re-fetches an already-cached
 branch, so a `git pull` inside `.osh/odoo` only talks to the (possibly
-stale) cache. `osh init --update-sources` refreshes both:
+stale) cache. `osh env update` refreshes both, then re-runs the active
+runtime's setup so changed inputs apply:
 
 ```bash
-osh init --update-sources                        # cache refs + .osh/ clones
-osh init --update-sources --dry-run              # show what would happen
+osh env update                                   # all managed sources + runtime
+osh env update --dry-run                         # show what would happen
+osh env update enterprise                        # restrict to named sources
 ```
+
+Valid source names are `odoo`, `enterprise` and `design-themes`; a name
+outside the project's edition is a usage error.
 
 Linked sources (`.osh/odoo` symlinked to your own checkout) are reported
 and skipped — pull those yourself. Managed clones with uncommitted
@@ -188,17 +192,17 @@ Pins put a source at a specific revision instead of the branch tip —
 the same way Odoo.sh deploys all three repositories at a fixed date:
 
 ```bash
-osh init --update-sources --date 2026-10-15      # newest commit at-or-before the date
-osh init --update-sources --ref odoo=<sha>       # one source at a commit
-osh init --date 2026-10-15                       # pins alone imply --update-sources
-osh init venv 19.0 --date 2026-10-15             # clone as-of the date from scratch
+osh env update --date 2026-10-15                 # newest commit at-or-before the date
+osh env update --date '2026-10-15 14:30'         # timestamps work too
+osh env update odoo --ref <sha>                  # one source at a commit
 ```
 
-`--ref` takes a branch, tag or full 40-char sha; `--date` takes any git
-approxidate. Both accept a `NAME=` prefix (`odoo`, `enterprise`,
+`--ref` takes a branch, tag or commit sha — full 40-char or abbreviated
+(7+ hex, resolved against the tracked branch's history); `--date` takes
+any git approxidate. Both accept a `NAME=` prefix (`odoo`, `enterprise`,
 `design-themes`) to scope the pin — repeat them for per-source pins;
-a bare value applies to all sources. A pin switch or a detached
-checkout survives re-init: a later plain `--update-sources` returns the
+a bare value applies to the selected sources. A pin switch or a detached
+checkout survives re-init: a later plain `osh env update` returns the
 clone to the recorded version's branch tip.
 
 The manual equivalent of a source update:

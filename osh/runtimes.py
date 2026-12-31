@@ -247,7 +247,7 @@ class Runtime(ABC):
     def _stale_environment_hint(self):
         """Remediation text appended to the stale-environment warning."""
         return (
-            f"Run 'osh init {self.name}' to refresh the environment "
+            "Run 'osh env update' to refresh the environment "
             "('osh init --fingerprint' accepts the inputs without rebuilding)."
         )
 

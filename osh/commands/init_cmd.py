@@ -27,14 +27,13 @@ from .. import echo
 from ..cli_utils import (
     DefaultCommandGroup,
     ExtensibleCommand,
-    confirm_or_force,
     handler_command_group,
     merge_options,
     param_values,
     require_input,
     show_overview,
 )
-from ..common import env_root, find_enclosing_project, find_nested_projects
+from ..common import find_enclosing_project, find_nested_projects
 from ..config import (
     get_init_parent,
     get_user_preference,
@@ -50,7 +49,6 @@ from ..db import (
 )
 from ..handlers import CommandHandler
 from ..runtimes import copy_odoo_rc_to_osh_conf
-from ..sources import parse_source_pins, update_osh_sources
 from ..sql_scripts import prune_redundant_project_scripts
 from ..termui import can_menu, choose
 from ..utils.plugin_loader import get_runtime_class, runtime_meta
@@ -58,6 +56,34 @@ from ..utils.version import KNOWN_ODOO_SERIES, detect_project_version
 from .extra_addons_cmd import extra_addons
 from .helpers import Diagnostics
 from .init_info_cmd import info
+
+
+class _RemovedInitOption(click.Option):
+    """A former ``osh init`` option whose surface moved to ``osh env update``.
+
+    Still accepted by the parser — on this command and on runtime
+    subcommands it merges into — so using it fails with an actionable
+    usage error (exit 2) naming the replacement instead of a bare
+    'No such option'. Hidden from help via ``get_help_record``.
+    """
+
+    def get_help_record(self, ctx):
+        return None
+
+    def handle_parse_result(self, ctx, opts, args):
+        value = opts.get(self.name)
+        if value:
+            flag = next((o for o in self.opts if o.startswith("--")), self.opts[0])
+            suggestion = "osh env update"
+            if self.name in ("refs", "dates"):
+                suggestion += " " + " ".join(f"{flag} {v}" for v in value)
+            elif self.name == "force":
+                suggestion += " --force"
+            raise click.UsageError(
+                f"'{flag}' is no longer an init option — "
+                f"run '{suggestion}' instead."
+            )
+        return super().handle_parse_result(ctx, opts, args)
 
 
 class Init(CommandHandler):
@@ -101,15 +127,8 @@ class Init(CommandHandler):
       osh init info                    # inspect the project's status
       osh init extra-addons --help     # manage extra addon directories
 
-    Updating Odoo sources:
-
-    \b
-      osh init --update-sources                        # refresh cache + .osh/ clones
-      osh init --update-sources --date 2026-10-15      # pin at a date (Odoo.sh-style)
-      osh init --update-sources --ref odoo=<sha>       # pin one source to a commit
-      osh init venv --update-sources                   # update, then re-run init
-
-    Manual equivalent (what --update-sources runs for you):
+    Updating Odoo sources moved to ``osh env update`` — refresh the
+    environment's sources and runtime there. The manual equivalent:
 
     \b
       git -C ~/.cache/osh/odoo.git fetch --depth 1 origin +refs/heads/<V>:refs/heads/<V>
@@ -198,69 +217,33 @@ class Init(CommandHandler):
     )
     @click.option(
         "--update-sources",
+        cls=_RemovedInitOption,
         is_flag=True,
-        help="Refresh the central source cache and reset the project's "
-        "managed .osh/ source clones to upstream. See 'Updating Odoo "
-        "sources' above for the manual equivalent.",
     )
     @click.option(
         "--ref",
         "refs",
+        cls=_RemovedInitOption,
         multiple=True,
         metavar="[NAME=]VALUE",
-        help="Pin sources to a branch, tag or full 40-char sha — e.g. "
-        "--ref odoo=abcdef.... A bare VALUE applies to all sources, "
-        "NAME= scopes it to odoo, enterprise or design-themes.",
     )
     @click.option(
         "--date",
         "dates",
+        cls=_RemovedInitOption,
         multiple=True,
         metavar="[NAME=]VALUE",
-        help="Pin sources at the newest upstream commit on or before the "
-        "date (git approxidate, e.g. '2026-10-15'), the way Odoo.sh pins "
-        "a deploy. Same NAME= scoping as --ref.",
     )
     @click.option(
         "--force",
         "force",
+        cls=_RemovedInitOption,
         is_flag=True,
-        help="With --update-sources, discard uncommitted changes in "
-        "managed source clones without asking.",
     )
     def run(self):
         version, directory = _split_version_arg(self.version, self.directory)
         self.target = (directory or Path.cwd()).expanduser().resolve()
-        self.pins = parse_source_pins(self.refs, self.dates)
-        if self.fingerprint and (self.update_sources or self.pins):
-            raise click.ClickException(
-                "--fingerprint cannot be combined with "
-                "--update-sources/--ref/--date."
-            )
-        did_update = False
-        env_dir = env_root(self.target)
-        if (self.update_sources or self.pins) and (env_dir / ".osh").is_dir():
-            update_osh_sources(
-                env_dir,
-                version=version or get_project_config(self.target, "init", "version"),
-                pins=self.pins,
-                dry_run=self.dry_run,
-                force=self.force,
-                confirm_discard=(None if self.dry_run else _confirm_source_discard),
-            )
-            did_update = True
-        elif self.update_sources:
-            update_osh_sources(None, dry_run=self.dry_run)
-            did_update = True
-        if did_update and not self.runtime_name and not self.ask:
-            if self.dry_run:
-                echo.info("Dry run: no changes made.", err=True)
-            else:
-                echo.friendly(
-                    "Run 'osh init <runtime>' if the new sources changed "
-                    "environment inputs (e.g. requirements.txt)."
-                )
-            return
+        self.pins = {}
         runtime_ready = False
         runtime_name = None
         with _rollback_new_osh_dir(self.target):
@@ -487,19 +470,6 @@ init = handler_command_group(
 )
 init.add_command(extra_addons)
 init.add_command(info)
-
-
-def _confirm_source_discard(name, checkout):
-    """Ask whether a dirty managed source checkout may be reset."""
-    return confirm_or_force(
-        f"Discard uncommitted changes in {checkout} and update {name}?",
-        force=False,
-        non_interactive_error=(
-            f"{name}: uncommitted changes in {checkout}. "
-            "Use --force to discard them."
-        ),
-        abort=False,
-    )
 
 
 def _split_version_arg(version, directory):

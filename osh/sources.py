@@ -622,6 +622,7 @@ def update_osh_sources(
     dry_run=False,
     force=False,
     confirm_discard=None,
+    sources=None,
 ):
     """Refresh managed Odoo sources: central cache refs and project clones.
 
@@ -630,7 +631,9 @@ def update_osh_sources(
     when *pins* has one. Linked sources and dirty checkouts (without
     *force*) are reported and skipped; *confirm_discard* may approve a
     dirty checkout interactively. Without *base*, every branch ref cached
-    under ``SOURCE_CACHE_DIR`` is refreshed.
+    under ``SOURCE_CACHE_DIR`` is refreshed. *sources* restricts the
+    managed clones refreshed (``osh env update SOURCE...``); ``None``
+    refreshes all of them.
     """
     if base is None:
         _update_source_caches(dry_run=dry_run)
@@ -639,7 +642,7 @@ def update_osh_sources(
         return
     osh_dir = env_root(base) / ".osh"
     found = False
-    for name in SOURCE_NAMES:
+    for name in sources or SOURCE_NAMES:
         link = osh_dir / name
         if not link.exists() and not link.is_symlink():
             continue
@@ -677,17 +680,17 @@ def _add_source_pin(pins, raw, kind_for, source_names):
     if not sep:
         name, value = None, raw
     elif name not in source_names:
-        raise click.ClickException(
+        raise click.UsageError(
             f"Unknown source '{name}' in pin '{raw}'. "
             f"Expected one of: {', '.join(source_names)}."
         )
     value = value.strip()
     if not value:
-        raise click.ClickException(f"Empty pin value in '{raw}'.")
+        raise click.UsageError(f"Empty pin value in '{raw}'.")
     kind = kind_for(value)
     for target in [name] if name else source_names:
         if target in pins:
-            raise click.ClickException(f"Conflicting pins for source '{target}'.")
+            raise click.UsageError(f"Conflicting pins for source '{target}'.")
         pins[target] = (kind, value)
 
 
@@ -912,13 +915,15 @@ def _resolve_target(repo, kind, value, branch, *, track_ref, dry_run=False):
             "sha": f"commit {value}",
             "date": f"newest commit on '{branch}' at or before {value}",
         }[kind]
+        if kind == "rev" and _is_short_sha_candidate(value):
+            detail = f"abbreviated commit '{value}'"
         echo.info(f"Would fetch {detail} in {repo}", err=True)
         return None
     if kind == "sha":
         return _resolve_sha(repo, value, branch)
     if kind == "date":
         return _resolve_date(repo, value, branch, track_ref=track_ref)
-    return _resolve_rev(repo, value, track_ref=track_ref)
+    return _resolve_rev(repo, value, branch, track_ref=track_ref)
 
 
 def _resolve_sha(repo, value, branch):
@@ -1022,8 +1027,12 @@ def _deepen_until(repo, ref, found, *, rounds=10, depth=500):
     return bool(found())
 
 
-def _resolve_rev(repo, value, *, track_ref):
-    """Resolve a branch-or-tag name in *repo* to ``(sha, mode, name)``."""
+def _resolve_rev(repo, value, branch, *, track_ref):
+    """Resolve a branch-or-tag name in *repo* to ``(sha, mode, name)``.
+
+    An exact branch or tag wins; a hex value of 7–39 characters falls
+    back to abbreviated-sha resolution against *branch*'s history.
+    """
     for ref, mode in (
         (f"refs/heads/{value}", "branch"),
         (f"refs/tags/{value}", "detach"),
@@ -1037,10 +1046,66 @@ def _resolve_rev(repo, value, *, track_ref):
         if track_ref and mode == "branch":
             run_subprocess(["git", "-C", str(repo), "update-ref", ref, "FETCH_HEAD"])
         return sha, mode, value if mode == "branch" else None
+    if _is_short_sha_candidate(value):
+        return _resolve_short_sha(repo, value, branch, track_ref=track_ref)
     raise click.ClickException(
         f"Could not resolve '{value}' as a branch or tag in {repo} "
         "(for a commit, pass its full 40-character sha)."
     )
+
+
+def _is_short_sha_candidate(value):
+    """True when *value* reads as an abbreviated (7–39 hex) commit sha."""
+    return 7 <= len(value) <= 39 and all(c in "0123456789abcdefABCDEF" for c in value)
+
+
+def _resolve_short_sha(repo, value, branch, *, track_ref):
+    """Resolve an abbreviated sha against *branch*'s history in *repo*.
+
+    Servers cannot fetch a commit by its abbreviation, so the tracked
+    branch's shallow history is deepened until the prefix matches
+    commits reachable from it. Zero matches means the commit is
+    unreachable (or the abbreviation too short to matter) — the error
+    asks for the full sha; several matches is an ambiguity error listing
+    them rather than picking one.
+    """
+    if not branch:
+        raise click.ClickException(
+            f"Abbreviated sha '{value}' needs a branch to resolve "
+            "against — pass the full 40-character sha instead."
+        )
+    ref = f"refs/heads/{branch}"
+    returncode, _, _ = run_subprocess(
+        ["git", "-C", str(repo), "fetch", "--depth", "1", "origin", ref]
+    )
+    if returncode != 0:
+        raise click.ClickException(
+            f"Could not fetch '{branch}' history in {repo} to resolve '{value}'."
+        )
+    if not _deepen_until(
+        repo, ref, lambda: _rev_list_prefix(repo, "FETCH_HEAD", value)
+    ):
+        raise click.ClickException(
+            f"Could not resolve '{value}' on '{branch}' in {repo} — "
+            "only commits reachable from the tracked branch resolve; "
+            "for others pass the full 40-character sha."
+        )
+    matches = _rev_list_prefix(repo, "FETCH_HEAD", value)
+    if len(matches) > 1:
+        listing = "\n".join(f"  {_short_with_date(repo, sha)}" for sha in matches)
+        raise click.ClickException(
+            f"'{value}' is ambiguous on '{branch}' — it matches "
+            f"{len(matches)} commits:\n{listing}"
+        )
+    if track_ref:
+        run_subprocess(["git", "-C", str(repo), "update-ref", ref, "FETCH_HEAD"])
+    return matches[0], "detach", None
+
+
+def _rev_list_prefix(repo, rev, prefix):
+    """Return full shas reachable from *rev* starting with *prefix*."""
+    _, out, _ = run_subprocess(["git", "-C", str(repo), "rev-list", rev])
+    return [line for line in out.splitlines() if line.startswith(prefix.lower())]
 
 
 def _checkout_target(resolved, sha, mode, branch_name, *, force=False):
