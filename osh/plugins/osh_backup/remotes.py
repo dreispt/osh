@@ -117,7 +117,7 @@ class DbRemote(CommandHandler):
         if resolve_remote(base, self.name) is not None:
             raise click.ClickException(f"Remote '{self.name}' already exists.")
         try:
-            parse_source(self.source, base=base)
+            parse_source(self.source, base=base, prompt_for_format=False)
         except SourceError as exc:
             raise click.ClickException(f"Invalid backup source: {exc}") from exc
         set_project_config(base, "remote", self.name, self.source)

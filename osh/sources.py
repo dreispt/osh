@@ -89,12 +89,14 @@ def ensure_osh_sources(
     if not source_defs:
         return {"odoo": None, "enterprise": None, "design-themes": None}
 
-    _warn_uninitialized_submodules(base, source_defs, assume_yes=assume_yes)
+    _warn_uninitialized_submodules(base, source_defs, assume_yes=assume_yes or dry_run)
 
     source_plans = {}
     for name, flag, names, files, url in source_defs:
-        project_source, requires_confirmation = _find_local_source(base, names, files)
-        if requires_confirmation and not assume_yes and echo:
+        project_source, requires_confirmation = (
+            (None, False) if flag else _find_local_source(base, names, files)
+        )
+        if requires_confirmation and not (assume_yes or dry_run):
             if not echo.confirm(f"Use {project_source} for {name}?", default=True):
                 # User declined, fall back to default URL
                 project_source = None

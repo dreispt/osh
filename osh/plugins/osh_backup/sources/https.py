@@ -25,6 +25,9 @@ class HttpsSource(BackupSource):
         self,
         url,
         master_password=None,
+        *,
+        output_format=None,
+        prompt_for_format=True,
     ):
         parsed = urlparse(url)
         self.scheme = parsed.scheme
@@ -34,9 +37,9 @@ class HttpsSource(BackupSource):
         self.db_name = self._first_or_none(query.get("db"))
         if not self.db_name:
             raise SourceError("Database name is required. Use ?db=<name> in the URL.")
-        format_value = self._first_or_none(query.get("format"))
-        self.backup_format = (
-            format_value if format_value else self._resolve_backup_format()
+        format_value = output_format or self._first_or_none(query.get("format"))
+        self.backup_format = format_value or (
+            self._resolve_backup_format() if prompt_for_format else "sql"
         )
         self.original_format = self.backup_format
         self.format_was_explicit = format_value is not None
@@ -74,7 +77,7 @@ class HttpsSource(BackupSource):
         return key
 
     def _resolve_backup_format(self):
-        """Prompt for the backup format when it is not in the URL."""
+        """Prompt when neither the CLI nor the URL specifies a format."""
         if not sys.stdin.isatty():
             return "sql"
         return choose(
@@ -89,9 +92,23 @@ class HttpsSource(BackupSource):
         )
 
     @classmethod
-    def from_source(cls, source, base, *, master_password=None, **kwargs):
+    def from_source(
+        cls,
+        source,
+        base,
+        *,
+        master_password=None,
+        output_format=None,
+        prompt_for_format=True,
+        **kwargs,
+    ):
         """Create an ``HttpsSource`` from an ``https://...`` URL."""
-        return cls(source, master_password=master_password)
+        return cls(
+            source,
+            master_password=master_password,
+            output_format=output_format,
+            prompt_for_format=prompt_for_format,
+        )
 
     def default_output_name(self):
         safe_host = safe_name(self.host)
@@ -99,6 +116,12 @@ class HttpsSource(BackupSource):
         return f"{safe_host}_{safe_db}_{now_stamp()}.{self.backup_format}"
 
     def fetch(self, output, *, dry_run=False):
+        if dry_run:
+            echo.info(
+                f"Would POST {self.endpoint} with backup_format={self.backup_format} to {output}",
+                err=True,
+            )
+            return
         master_pwd = self._resolve_master_password()
         payload = urlencode(
             {
@@ -109,12 +132,6 @@ class HttpsSource(BackupSource):
         ).encode("utf-8")
         req = Request(self.endpoint, data=payload, method="POST")
         req.add_header("User-Agent", "osh")
-        if dry_run:
-            echo.info(
-                f"Would POST {self.endpoint} with backup_format={self.backup_format} to {output}",
-                err=True,
-            )
-            return
         echo.info(
             f"Requesting backup for '{self.db_name}' from {self.endpoint} ...",
             err=True,
