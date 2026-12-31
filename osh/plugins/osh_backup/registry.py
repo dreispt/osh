@@ -76,22 +76,28 @@ def parse_source(
     source,
     *,
     base=None,
-    output_format="dump",
+    output_format=None,
     master_password=None,
     ssh_key=None,
     include_filestore=False,
+    prompt_for_format=True,
 ):
     """Parse a source string into a BackupSource instance."""
     from urllib.parse import urlparse
 
     parsed = urlparse(source)
     scheme = parsed.scheme
+    if output_format is None and scheme not in ("http", "https"):
+        output_format = "dump"
     cls = get_source_class(scheme)
     if cls is None:
         supported = ", ".join(sorted(list_backup_schemes()))
         raise SourceError(
             f"Unsupported source: {source}. Expected one of: {supported}."
         )
+    source_options = {}
+    if scheme in ("http", "https") and not prompt_for_format:
+        source_options["prompt_for_format"] = False
     return cls.from_source(
         source,
         base,
@@ -99,4 +105,5 @@ def parse_source(
         master_password=master_password,
         ssh_key=ssh_key,
         include_filestore=include_filestore,
+        **source_options,
     )

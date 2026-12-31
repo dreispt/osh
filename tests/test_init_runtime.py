@@ -109,6 +109,17 @@ def test_init_asks_runtime_on_first_run(tmp_path, monkeypatch, user_config):
     assert get_user_preference("runtime", section="init") == "venv"
 
 
+def test_init_preview_needs_no_runtime_choice(tmp_project, monkeypatch, user_config):
+    """A user can preview setup before choosing a runtime."""
+    _as_tty(monkeypatch)
+    result = CliRunner().invoke(
+        main,
+        ["--no-input", "init", "19.0", str(tmp_project), "--ce", "--dry-run"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Dry run for project directory" in result.output
+
+
 def test_init_runtime_ask_forces_the_prompt(in_project, monkeypatch, user_config):
     """``--ask`` asks again and updates the stored default."""
     set_project_config(in_project, "init", "version", "19.0")

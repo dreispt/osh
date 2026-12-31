@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 import types
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -911,8 +912,9 @@ def test_restore_replacing_shared_filestore(
     filestore, renames, _ = _stage_promote_filestores(monkeypatch, tmp_path, in_project)
     target = "restore-target"
     original = filestore / target
-    dump = in_project / "backup.sql"
-    dump.write_text("SELECT 1;")
+    dump = in_project / "backup.zip"
+    with zipfile.ZipFile(dump, "w") as archive:
+        archive.writestr("dump.sql", "SELECT 1;")
     links = (filestore / "branch-copy", filestore / "another-copy")
     link_targets = (f"./{target}", str(original))
     late_link = filestore / "late-copy"

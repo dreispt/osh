@@ -306,8 +306,9 @@ class Init(CommandHandler):
         re-baselines the environment in use. Without a runtime an
         interactive run offers the choice (the stored default
         preselected, so accepting it is a single Enter); a non-interactive
-        run applies the stored default silently. Returns ``None`` when
-        nothing was chosen — a plain host setup.
+        run or a dry run applies the stored default silently — with no
+        stored runtime a dry run shows the project setup only. Returns
+        ``None`` when nothing was chosen — a plain host setup.
         """
         name = self.runtime_name
         stored = get_user_preference("runtime", section="init")
@@ -325,7 +326,7 @@ class Init(CommandHandler):
         return name
 
     def _can_prompt(self):
-        return not self.assume_yes and sys.stdin.isatty()
+        return not (self.assume_yes or self.dry_run) and sys.stdin.isatty()
 
     def _ask_runtime(self, stored):
         """Prompt for the runtime to use; *stored* is the default answer."""

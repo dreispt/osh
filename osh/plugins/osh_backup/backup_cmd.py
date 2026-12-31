@@ -38,7 +38,9 @@ class DbGet(CommandHandler):
       dump - compressed PostgreSQL dump (no filestore)
       zip  - full backup including filestore
 
-    If ``format`` is omitted you will be prompted, with ``sql`` as the default.
+    Alternatively, pass ``--format`` to select the format and override the
+    URL. If neither is set, an interactive download prompts with ``sql``
+    as the default; dry runs and non-interactive downloads use ``sql``.
     Odoo web-client paths in the URL are ignored, so a URL copied from the
     browser (``/web``, ``/odoo`` in Odoo 18+, or ``/web/database/manager``)
     works unchanged.
@@ -125,7 +127,7 @@ class DbGet(CommandHandler):
         "output_format",
         type=click.Choice(["dump", "sql", "zip"], case_sensitive=False),
         default="dump",
-        help="Output format for db:// sources (default: dump).",
+        help="Output format for db:// (default: dump) and HTTP(S) sources.",
     )
     @click.option(
         "--master-password",
@@ -167,10 +169,16 @@ class DbGet(CommandHandler):
         return parse_source(
             self.source,
             base=self.base,
-            output_format=self.output_format,
+            output_format=(
+                self.output_format
+                if self.ctx.get_parameter_source("output_format")
+                != click.core.ParameterSource.DEFAULT
+                else None
+            ),
             master_password=self.master_password,
             ssh_key=self.ssh_key,
             include_filestore=self.filestore,
+            prompt_for_format=not self.dry_run,
         )
 
     def resolve_output_path(self):

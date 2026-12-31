@@ -41,8 +41,12 @@ use locally.
 Replacing an existing database is staged, never in-place: the backup is
 restored and neutralized into an `osh-restore-*` database, then promoted —
 the live database is renamed to a reported `osh-recovery-*` name inside
-the same transaction (kept, never dropped). Filestore directories rotate
-with the rename; stop Odoo connections to the target before promoting.
+the same transaction (kept, never dropped). For `.zip` backups the
+filestore directories rotate with the rename; `.dump`, `.sql` and
+`.sql.gz` backups carry no filestore, so the existing filestore and its
+links stay in place and the recovery database gets no separate store —
+osh warns before confirmation that attachment references may not match.
+Stop Odoo connections to the target before promoting.
 
 If the restore into staging fails or is interrupted before promotion, osh
 tries to remove the staging database and filestore that run created —
@@ -53,12 +57,12 @@ keeps every artifact and reports the target, staging, and recovery names.
 Staging left behind by `--keep-staging` or a hard kill is removed
 interactively with `osh db restore-cleanup` (below).
 
-Osh locks the cutover in the runtime's data directory. If other
-filestores link to the target, interactive restores ask for approval
-before importing; non-interactive restores require
+Osh locks the cutover in the runtime's data directory. For `.zip`
+backups, if other filestores link to the target, interactive restores
+ask for approval before importing; non-interactive restores require
 `--allow-linked-filestore`. `--force` does not bypass this approval.
-Cutover requires a replacement filestore. The links stay in place and
-use the restored files, so attachments not in the backup may become
+ZIP cutover requires a replacement filestore. The links stay in place
+and use the restored files, so attachments not in the backup may become
 unavailable. Stop Odoo for the target and linked databases, and do not
 copy, drop, or modify the target concurrently. If the target database is
 absent but other filestores still link to it, a ZIP restore to that name
